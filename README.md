@@ -15,6 +15,7 @@ npm.cmd run dev
 
 - [安装环境、VS Code 扩展与常见问题](docs/setup.md)
 - [课程案例、分工建议与接口约定](docs/team.md)
+- [数据库设计、数据字典与变更记录](docs/database.md)
 
 ## 当前范围
 
