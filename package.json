@@ -1,0 +1,33 @@
+{
+  "name": "smart-community",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n api,web \"npm run dev:api\" \"npm run dev:web\"",
+    "dev:api": "node --watch server/index.ts",
+    "dev:web": "vite",
+    "typecheck": "vue-tsc --noEmit",
+    "test": "node --test tests/*.test.ts",
+    "build": "npm run typecheck && vite build",
+    "check": "npm test && npm run build",
+    "format": "prettier --write web server shared tests vite.config.ts"
+  },
+  "dependencies": {
+    "@lucide/vue": "^1.96.0",
+    "fastify": "^5.6.0",
+    "vue": "^3.5.21"
+  },
+  "devDependencies": {
+    "@types/node": "^24.3.1",
+    "@vitejs/plugin-vue": "^6.0.1",
+    "concurrently": "^9.2.1",
+    "prettier": "^3.6.2",
+    "typescript": "~5.9.3",
+    "vite": "^8.0.0",
+    "vue-tsc": "^3.0.8"
+  }
+}

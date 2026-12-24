@@ -1,0 +1,50 @@
+import type { FastifyInstance } from 'fastify'
+import type { DatabaseSync } from 'node:sqlite'
+import type { Registration } from '../../shared/community.ts'
+
+export function registerBase(app: FastifyInstance, db: DatabaseSync) {
+  const query = `SELECT r.id, r.name, r.house_id AS houseId, h.address,
+    r.status, r.created_at AS createdAt
+    FROM residents r JOIN houses h ON r.house_id = h.id`
+  const byId = db.prepare(query + ' WHERE r.id = ?')
+  const house = db.prepare('SELECT id FROM houses WHERE id = ?')
+  const insert = db.prepare('INSERT INTO residents (name, house_id) VALUES (?, ?)')
+  const approve = db.prepare(
+    "UPDATE residents SET status = 'approved' WHERE id = ? AND status = 'pending'",
+  )
+
+  // 管理端联调视图，包含待审记录。
+  app.get('/api/directory', () => ({
+    houses: db.prepare('SELECT id, address FROM houses ORDER BY id').all(),
+    doctors: db.prepare('SELECT id, name, department FROM doctors ORDER BY id').all(),
+    residents: db.prepare(query + ' ORDER BY r.id DESC').all(),
+  }))
+
+  // 供业务模块选择已生效档案。
+  app.get('/api/residents', () =>
+    db.prepare(query + " WHERE r.status = 'approved' ORDER BY r.id DESC").all(),
+  )
+
+  app.post<{ Body: Registration }>('/api/residents', (request, reply) => {
+    const { name, houseId } = request.body ?? {}
+    if (typeof name !== 'string' || !name.trim() || name.trim().length > 32) {
+      return reply.code(400).send({ message: '姓名需为 1 至 32 个字符' })
+    }
+    if (!Number.isSafeInteger(houseId) || !house.get(houseId)) {
+      return reply.code(400).send({ message: '请选择已登记的住宅' })
+    }
+    const { lastInsertRowid } = insert.run(name.trim(), houseId)
+    return reply.code(201).send(byId.get(lastInsertRowid))
+  })
+
+  app.post<{ Params: { id: string } }>('/api/residents/:id/approve', (request, reply) => {
+    const id = Number(request.params.id)
+    if (!Number.isSafeInteger(id) || id < 1 || !byId.get(id)) {
+      return reply.code(404).send({ message: '未找到该居民' })
+    }
+    if (approve.run(id).changes === 0) {
+      return reply.code(409).send({ message: '该档案已经审核，请刷新列表' })
+    }
+    return byId.get(id)
+  })
+}

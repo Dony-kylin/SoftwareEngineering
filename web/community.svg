@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 130" fill="none">
+  <defs>
+    <pattern id="windows" width="14" height="15" patternUnits="userSpaceOnUse"><rect x="3" y="3" width="6" height="8" rx="1" fill="#83c7be"/></pattern>
+    <g id="tree"><path d="M0 0C-16 0-13-17-9-23C-8-44 8-47 10-24C16-13 15 0 0 0" fill="currentColor"/><path d="M1 8V-24M1-9L-5-15M1-16L6-20" stroke="#358d7d" stroke-width="1.5" stroke-linecap="round"/></g>
+  </defs>
+  <circle cx="267" cy="41" r="23" fill="#ffda88"/>
+  <path d="M61 41h60a11 11 0 0 0-15-8 16 16 0 0 0-30 0 12 12 0 0 0-15 8M297 60h53a10 10 0 0 0-14-8 14 14 0 0 0-26 0 11 11 0 0 0-13 8" fill="#fff" opacity=".9"/>
+  <path d="M0 130Q52 85 106 102T206 96T360 85V130" fill="#bce8d9"/>
+  <path d="M91 119V64h37V46h38V76h61V54h20V63h18V113" fill="#c0e7e3"/>
+  <path d="M161 116V28L201 16L225 28V116" fill="#86c9c1"/>
+  <path d="M161 116V28L201 16V116" fill="#f6fffa"/>
+  <path d="M166 110V36L198 27V110" fill="url(#windows)"/>
+  <path d="M208 34v67m9-63v66" stroke="#59b4a7" stroke-width="4"/>
+  <path d="M120 118V59l37-12 20 8v63" fill="#9ad5c9"/>
+  <path d="M120 118V59l37-12v71" fill="#fffef1"/>
+  <path d="M123 111V66l30-10v55" fill="url(#windows)"/>
+  <path d="M202 120V71l34-21 35 21v49" fill="#fff7df"/>
+  <path d="M271 71h27v47h-27" fill="#ebba7e"/>
+  <path d="M196 73l40-26h28l39 26h-34l-33-21-33 21" fill="#409988"/>
+  <path d="M214 80h11v13h-11zm32 0h11v13h-11zm-17 38V99h14v19" fill="#7dc6bd"/>
+  <circle cx="236" cy="68" r="5" fill="#e8b779"/>
+  <path d="M23 130Q90 94 156 111T281 110T360 93V130" fill="#7dcfba"/>
+  <use href="#tree" x="79" y="114" color="#67bdae"/><use href="#tree" x="112" y="117" color="#43a88e"/>
+  <use href="#tree" x="186" y="115" color="#85c579"/><use href="#tree" x="278" y="114" color="#49aa93"/>
+  <use href="#tree" transform="translate(311 111) scale(1.5)" color="#70bf92"/>
+  <path d="M50 130Q100 109 174 121T296 116T360 110V130" fill="#45ac95"/>
+  <path d="M123 23q4-2 7 2 2-6 7-6m-29-4q4-2 7 2 2-6 7-6" stroke="#65a99c" stroke-width="1.6" stroke-linecap="round"/>
+</svg>
