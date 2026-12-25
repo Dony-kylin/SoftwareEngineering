@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="640" viewBox="0 0 1180 640" role="img" aria-labelledby="title desc">
+  <title id="title">智慧社区 · 社区医疗子系统结构图</title>
+  <desc id="desc">统一入口下设门诊工作台、疫苗接种、健康档案、药房管理。医疗接口读取基础表，读写六张医疗表。</desc>
+  <style>
+    text{font:17px "Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#304e61}
+    .head{font-size:22px;font-weight:700;fill:#153b4d}
+    .light{fill:white}
+    .number{font-size:16px;fill:#077669;font-weight:700}
+    .wire{stroke:#629c99;stroke-width:2;stroke-linejoin:round;fill:none}
+  </style>
+  <rect width="1180" height="640" rx="18" fill="#f2f7f8"/>
+  <path class="wire" d="M590 88V117 M167 144V117H1013V144 M449 144V117 M731 144V117 M167 368V398H1013V368 M449 368V398 M731 368V398 M590 398V421 M590 493V514 M300 538V514H880V538"/>
+  <rect x="350" y="22" width="480" height="66" rx="14" fill="#126e67"/>
+  <text class="head light" x="590" y="63" text-anchor="middle">智慧社区  /  社区医疗子系统</text>
+  <g transform="translate(32 144)">
+    <rect width="270" height="224" rx="13" fill="#fff" stroke="#b6d6d3"/>
+    <rect x="20" y="19" width="40" height="34" rx="9" fill="#daf3eb"/>
+    <text x="40" y="42" text-anchor="middle" class="number">01</text>
+    <text class="head" x="72" y="44">门诊工作台</text>
+    <path d="M20 68H250" stroke="#e0e9ee"/>
+    <circle cx="27" cy="94" r="3" fill="#259b89"/><text x="43" y="100">科室、医生与时段</text>
+    <circle cx="27" cy="127" r="3" fill="#259b89"/><text x="43" y="133">挂号凭证与候诊队列</text>
+    <circle cx="27" cy="160" r="3" fill="#259b89"/><text x="43" y="166">接诊、开方与病历归档</text>
+    <circle cx="27" cy="193" r="3" fill="#259b89"/><text x="43" y="199">复诊提醒</text>
+  </g>
+  <g transform="translate(314 144)">
+    <rect width="270" height="224" rx="13" fill="#fff" stroke="#b6d6d3"/>
+    <rect x="20" y="19" width="40" height="34" rx="9" fill="#daf3eb"/>
+    <text x="40" y="42" text-anchor="middle" class="number">02</text>
+    <text class="head" x="72" y="44">疫苗接种</text>
+    <path d="M20 68H250" stroke="#e0e9ee"/>
+    <circle cx="27" cy="94" r="3" fill="#259b89"/><text x="43" y="100">出生日期与禁忌核验</text>
+    <circle cx="27" cy="127" r="3" fill="#259b89"/><text x="43" y="133">预约、库存预留与取消</text>
+    <circle cx="27" cy="160" r="3" fill="#259b89"/><text x="43" y="166">接种凭证</text>
+    <circle cx="27" cy="193" r="3" fill="#259b89"/><text x="43" y="199">到站复核与接种登记</text>
+  </g>
+  <g transform="translate(596 144)">
+    <rect width="270" height="224" rx="13" fill="#fff" stroke="#b6d6d3"/>
+    <rect x="20" y="19" width="40" height="34" rx="9" fill="#daf3eb"/>
+    <text x="40" y="42" text-anchor="middle" class="number">03</text>
+    <text class="head" x="72" y="44">健康档案</text>
+    <path d="M20 68H250" stroke="#e0e9ee"/>
+    <circle cx="27" cy="94" r="3" fill="#259b89"/><text x="43" y="100">基础居民信息关联</text>
+    <circle cx="27" cy="127" r="3" fill="#259b89"/><text x="43" y="133">既往史、过敏史与慢病</text>
+    <circle cx="27" cy="160" r="3" fill="#259b89"/><text x="43" y="166">历次门诊病历</text>
+    <circle cx="27" cy="193" r="3" fill="#259b89"/><text x="43" y="199">接种记录与复诊日期</text>
+  </g>
+  <g transform="translate(878 144)">
+    <rect width="270" height="224" rx="13" fill="#fff" stroke="#b6d6d3"/>
+    <rect x="20" y="19" width="40" height="34" rx="9" fill="#daf3eb"/>
+    <text x="40" y="42" text-anchor="middle" class="number">04</text>
+    <text class="head" x="72" y="44">药房管理</text>
+    <path d="M20 68H250" stroke="#e0e9ee"/>
+    <circle cx="27" cy="94" r="3" fill="#259b89"/><text x="43" y="100">药品登记与规格管理</text>
+    <circle cx="27" cy="127" r="3" fill="#259b89"/><text x="43" y="133">药品、疫苗补货</text>
+    <circle cx="27" cy="160" r="3" fill="#259b89"/><text x="43" y="166">处方明细与药师复核</text>
+    <circle cx="27" cy="193" r="3" fill="#259b89"/><text x="43" y="199">可用库存查询</text>
+  </g>
+  <rect x="180" y="421" width="820" height="72" rx="12" fill="#214961"/>
+  <g text-anchor="middle">
+    <text class="head light" x="590" y="450">Fastify 医疗接口　/api/medical</text>
+    <text class="light" x="590" y="477">居民审核状态核对　·　号源与库存校验　·　事务与状态管理</text>
+    <rect x="32" y="538" width="536" height="80" rx="12" fill="#deeef8"/>
+    <text class="head" x="300" y="570">共享数据 · 只读</text>
+    <text x="300" y="597">居民 residents　/　医生 doctors</text>
+    <rect x="612" y="538" width="536" height="80" rx="12" fill="#d9efe9"/>
+    <text class="head" x="880" y="570">医疗数据 · 读写</text>
+    <text x="880" y="597">健康档案、预约、病历、处方明细、药品、疫苗</text>
+  </g>
+</svg>

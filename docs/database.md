@@ -1,6 +1,6 @@
 # 智慧社区数据库设计与变更记录
 
-**当前数据库版本为 1，最后核对日期为 2026-12-24。** 本文记录已实现的结构。讨论中的设计放在「待定设计」，完成迁移和验证后再写入数据字典与变更记录。
+**当前数据库版本为 2，最后核对日期为 2026-12-25。** 本文记录已实现的结构。讨论中的设计放在「待定设计」，完成迁移和验证后再写入数据字典与变更记录。
 
 ## 版本记录
 
@@ -8,19 +8,29 @@
 
 | 版本 | 日期 | 变更内容与原因 | 对已有数据的影响 | 迁移脚本 |
 | --- | --- | --- | --- | --- |
+| 1 → 2 | 2026-12-25 | [社区医疗](medical.md) 新增 6 张表，支持档案、门诊、处方、疫苗与库存 | 既有居民、住宅、医生及审核状态不变。新增 3 种虚构药品与 2 种虚构疫苗 | [002-medical.sql](../server/migrations/002-medical.sql) |
 | 0 → 1 | 2026-12-24 | 创建住宅、医生、居民三张表，支持居民关联住宅及审核入档 | 空库首次写入 25 条虚构记录，版本 1 重启时保留已有数据 | [001-initial.sql](../server/migrations/001-initial.sql) |
 
 ## 存储与初始化
 
 项目使用 SQLite，默认文件为 `data/community.sqlite`，可用 `DB_PATH` 修改。每名成员维护自己的本地数据。Git 共享迁移脚本和本文档。
 
-[数据库初始化代码](../server/database.ts) 开启外键检查，在事务中读取 `PRAGMA user_version`。版本为 0 时执行初始脚本并将版本设为 1，版本为 1 时跳过初始化，其他版本会报错。**目前仅添加新的 SQL 文件不会触发升级**，还需要在初始化代码中接入相应的升级步骤。
+[数据库初始化代码](../server/database.ts) 开启外键检查，在事务中读取 `PRAGMA user_version` 并按 `migrations` 数组顺序执行剩余脚本。空库依次执行 001、002，旧版 1 只执行 002，版本 2 跳过升级。遇到未知版本拒绝启动。新增脚本还需追加到数组末尾。
+
+版本 2 的升级与验证由医疗模块维护。脚本失败时，未提交的事务会随连接关闭而回滚。切回仅支持版本 1 的分支时，应停服并改用独立库或升级前的备份。不要手工降低版本号。若其他分支也占用 002，合并前协调脚本顺序，对不同结构的开发库分别备份，不能仅凭相同的数字判断迁移已应用。
 
 ## 表关系
 
 ```mermaid
 erDiagram
     houses ||--o{ residents : "容纳"
+    residents ||--o| med_profiles : "补充医疗资料"
+    residents ||--o{ med_bookings : "预约"
+    doctors |o--o{ med_bookings : "门诊"
+    med_vaccines |o--o{ med_bookings : "接种"
+    med_bookings ||--o| med_visits : "完成问诊"
+    med_visits ||--o{ med_prescriptions : "开具"
+    med_drugs ||--o{ med_prescriptions : "指定药品"
     houses {
         INTEGER id PK
         TEXT address UK
@@ -39,11 +49,11 @@ erDiagram
     }
 ```
 
-每位居民必须关联一套已登记的住宅。一套住宅可暂时无人居住，也可关联多位居民。数据库不允许直接删除仍被居民引用的住宅。医生表目前独立，尚未建立接诊或签约关系。
+每位居民必须关联一套已登记的住宅。一套住宅可暂时无人居住，也可关联多位居民。数据库不允许直接删除仍被居民引用的住宅。每次预约只能关联医生或疫苗中的一项。医生通过挂号关联病历。
 
 ## 数据字典
 
-三张表均使用 SQLite 的 `STRICT` 模式。各表的 `id` 都是整数主键，插入时省略该字段由数据库分配编号。页面中的 `R0001` 等格式仅供展示。
+九张表均使用 SQLite 的 `STRICT` 模式。名为 `id` 的列都是整数主键，插入时省略该字段由数据库分配编号。页面中的 `R0001` 等格式仅供展示。
 
 ### 住宅表 `houses`
 
@@ -74,9 +84,29 @@ erDiagram
 | `name` | TEXT | 医生姓名 | 非空，可重名 |
 | `department` | TEXT | 所属科室 | 非空，目前直接保存科室名称 |
 
+### 医疗表（版本 2）
+
+下表中 `I` 代表 INTEGER，`T` 代表 TEXT。除标注可空的字段外，其余字段均非空。日期按北京时间的 YYYY-MM-DD 记录，时间戳为 SQLite 的 UTC 时间。
+
+| 表 | 主键、外键 | 其他字段、默认值与约束 |
+| --- | --- | --- |
+| `med_profiles` 健康档案 | `resident_id` I，主键并引用居民 | `birth_date` T 出生日期可空。既往史 `history`、过敏史 `allergies`、慢病标签 `chronic` 均为 T，默认空串。接种禁忌 `screening` T 默认 unknown，另可取 clear、blocked。`updated_at` T 默认当前时间，更新档案时刷新 |
+| `med_vaccines` 疫苗目录 | `id` I 主键 | `name` T 名称唯一。`min_age`、`max_age` I 为最小和最大模拟周岁，满足 0 ≤ 最小值 ≤ 最大值。可用库存 `stock` I ≥ 0 |
+| `med_drugs` 药品目录 | `id` I 主键 | `name` T 药名、`spec` T 规格，二者联合唯一。可用库存 `stock` I ≥ 0 |
+| `med_bookings` 挂号及接种预约 | `id` I 主键，`resident_id` I 引用居民。`doctor_id` I 引用医生与 `vaccine_id` I 引用疫苗，两列恰有一列可取非空值 | `day` T 预约日，`period` T 现场、上午或下午。`status` T 默认 booked，另可取 cancelled、done。`created_at` T 默认当前时间。`finished_at` T 处理时间仅在 booked 时为空 |
+| `med_visits` 门诊病历 | `booking_id` I，主键并引用挂号 | `complaint` T 主诉、`present_illness` T 现病史、`diagnosis` T 诊断、`plan` T 处理意见。复诊日 `revisit_date` T 和复核药师 `pharmacist` T 可空 |
+| `med_prescriptions` 处方明细 | `booking_id` I 引用病历，`drug_id` I 引用药品，二者组成联合主键 | `quantity` I 数量 > 0，`instructions` T 用法用量。无处方的病历没有明细行 |
+
+**约束和事务**
+
+- `med_one_per_period` 约束同一居民在同一天同一时段最多有一条未取消记录，门诊与接种共用此约束。`med_one_pending_vaccine` 限制同一种疫苗只能有一条待接种记录。`med_queue` 按日期、时段、医生和疫苗索引号源。
+- 号源上限由[共享规则](../shared/medical.ts)设置。[医疗接口](../server/modules/medical.ts)在写事务内检查号源、扣减或退还疫苗。接种完成时沿用预约记录，避免重复扣减。已过期未处理的接种预约需手动取消才能释放库存。
+- 问诊归档同时保存病历、处方明细、扣减药品并完成挂号。任一操作失败整笔回滚。医生从预约关联，药名和规格从目录关联。当前目录只支持登记与补货。
+- 健康档案在页面上按居民编号汇总个人资料、病历和接种记录。未补录资料的居民也能挂号，不自动生成虚构病史。
+
 ## 初始数据与核对方法
 
-全新数据库包含 12 套住宅、3 位医生、10 位居民。其中 8 位已入档，2 位待审核。后续业务操作会改变这些数量。可在 SQLite 查询工具中执行以下只读检查。
+全新数据库包含 12 套住宅、3 位医生、10 位居民。其中 8 位已入档，2 位待审核。另有 3 种示例药品、2 种示例疫苗，初始预约和病历为空。后续业务操作会改变这些数量。可在 SQLite 查询工具中执行以下只读检查。
 
 ```sql
 PRAGMA user_version;
@@ -84,13 +114,17 @@ PRAGMA foreign_key_check;
 SELECT COUNT(*) AS house_count FROM houses;
 SELECT COUNT(*) AS doctor_count FROM doctors;
 SELECT status, COUNT(*) AS resident_count FROM residents GROUP BY status;
+SELECT COUNT(*) AS drugs FROM med_drugs;
+SELECT COUNT(*) AS vaccines FROM med_vaccines;
+SELECT COUNT(*) AS bookings FROM med_bookings;
+SELECT COUNT(*) AS visits FROM med_visits;
 ```
 
-当前预期版本为 1。外键检查应返回零行，表示未发现缺失的关联记录。
+当前预期版本为 2。外键检查应返回零行。[医疗测试](../tests/medical.test.ts)覆盖空库初始化、旧库保留居民数据、重启保留库存和外键完整性。
 
 ## 待定设计
 
-下列项目尚未建表。新增业务表时，建议统一用 `resident_id` 引用 `residents.id`。不要用姓名或页面展示编号关联数据。
+下列问题待各模块协调。新增业务表时，建议统一用 `resident_id` 引用 `residents.id`。不要用姓名或页面展示编号关联数据。
 
 | 模块 | 后续需要共同确认的问题 |
 | --- | --- |

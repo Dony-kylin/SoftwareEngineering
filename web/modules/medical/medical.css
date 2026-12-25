@@ -1,0 +1,390 @@
+.med {
+  --ink: #22445a;
+}
+.med h2 {
+  font-size: 17px;
+}
+.med-buttons,
+.med-tabs,
+.med-line,
+.med-line > span,
+.med-reminders,
+.med-feedback {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.med .secondary {
+  background: white;
+  color: var(--green);
+  padding: 9px 15px;
+  border: 1px solid #beddd7;
+  border-radius: 8px;
+}
+.med .secondary:hover,
+.med .secondary[aria-pressed='true'] {
+  border-color: var(--green);
+  background: #e8f7f3;
+}
+.med-tabs {
+  border-bottom: 1px solid #dae6e9;
+  gap: 28px;
+  margin-bottom: 24px;
+}
+.med-tabs button {
+  color: #5e7584;
+  font-weight: 500;
+  padding: 8px 1px 13px;
+  border-bottom: 3px solid transparent;
+}
+.med-tabs button[aria-pressed='true'] {
+  color: var(--green);
+  font-weight: 600;
+  border-color: currentColor;
+}
+.med .med-line {
+  justify-content: space-between;
+  gap: 10px;
+}
+.med-line > span,
+.med-foot,
+.med-empty,
+.med-block p,
+.med-card span,
+.med-card p {
+  color: #607888;
+  font-size: 13px;
+}
+.med-line > span {
+  gap: 6px;
+}
+.med-cards {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+  margin: 14px 0 22px;
+}
+.med-cards.two {
+  grid-template-columns: 1fr 1fr;
+}
+.med-card {
+  padding: 20px;
+  gap: 14px;
+  justify-content: start;
+  text-align: left;
+}
+.med-card:hover {
+  border-color: #84bfae;
+  box-shadow: 0 3px 10px #1934470b;
+}
+.med-card .med-face {
+  display: grid;
+  place-items: center;
+  border-radius: 16px;
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  font-size: 19px;
+  font-weight: 600;
+  color: #255a67;
+}
+.med-card b {
+  font-size: 16px;
+  margin-right: 5px;
+}
+.med-card p {
+  margin: 4px 0 0;
+}
+.med-card strong {
+  font-size: 16px;
+  color: var(--green);
+  padding-left: 4px;
+}
+.med-card > svg,
+.med-record > svg {
+  margin-left: auto;
+  color: #6c948d;
+}
+.med .med-filter {
+  padding: 18px 22px;
+}
+.med-filter h2 {
+  margin-right: auto;
+}
+.med-line select {
+  margin: 0;
+  width: auto;
+  background: white;
+  padding: 7px 10px;
+  color: #385666;
+  font-size: 13px;
+}
+.med .search input {
+  width: 136px;
+}
+.med td button,
+.med-empty button,
+.med-note button,
+.med-reminders button {
+  color: var(--green);
+}
+.med td button:hover,
+.med-empty button:hover,
+.med-record:hover b {
+  text-decoration: underline;
+}
+.med .muted {
+  color: #738491;
+}
+.med .tag.muted {
+  background: #eff2f5;
+}
+.med-empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 52px 16px;
+}
+.med-empty b {
+  font-size: 16px;
+  color: #466273;
+}
+.med-empty svg {
+  margin-bottom: 6px;
+  color: #549b90;
+}
+.med-foot {
+  font-size: 12px;
+}
+.med-block {
+  padding: 22px;
+  margin-bottom: 18px;
+}
+.med-block p {
+  margin-bottom: 0;
+}
+.med-record {
+  padding: 16px 0 10px;
+  border-top: 1px solid var(--line);
+  margin-top: 14px;
+  flex-wrap: wrap;
+  width: 100%;
+  gap: 14px;
+  justify-content: start;
+}
+.med-record span {
+  color: var(--muted);
+}
+.med-info {
+  grid-template-columns: 78px 1fr;
+  row-gap: 9px;
+  white-space: pre-wrap;
+}
+.med-feedback,
+.med-reminders,
+.med-note {
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  color: #116354;
+  border-radius: 9px;
+  background: #e5f5ef;
+}
+.med-feedback {
+  justify-content: space-between;
+}
+.med-reminders {
+  background: #fff4de;
+  color: #975c15;
+}
+.med-note button {
+  margin-top: 6px;
+  font-weight: 600;
+}
+.med-dialog {
+  width: min(470px, 94vw);
+  overflow-wrap: anywhere;
+}
+.med-dialog.wide {
+  width: min(720px, 94vw);
+}
+.med-dialog .actions {
+  position: sticky;
+  bottom: -16px;
+  background: white;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.med-dialog .heading {
+  margin-bottom: 14px;
+}
+.med-dialog label {
+  margin: 13px 0;
+}
+.med-dialog textarea {
+  font: inherit;
+  color: inherit;
+  display: block;
+  resize: vertical;
+  margin-top: 6px;
+  padding: 10px;
+  border: 1px solid #d6e0e5;
+  border-radius: 6px;
+  width: 100%;
+}
+.med-ticket {
+  padding: 15px 18px;
+  background: #e7f6f2;
+  color: #30675e;
+  border-radius: 12px;
+  line-height: 1.8;
+}
+.med-ticket strong {
+  font-size: 19px;
+  letter-spacing: 0.06em;
+}
+.med-ticket span {
+  float: right;
+}
+.med-pair,
+.med-rx {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.med-pair label {
+  margin: 0;
+  min-width: 0;
+}
+.med-rx {
+  grid-template-columns: minmax(0, 2fr) 74px minmax(0, 1.3fr) 24px;
+  align-items: end;
+}
+.med-rx label {
+  min-width: 0;
+}
+.med-rx button {
+  margin-bottom: 26px;
+}
+.med .alert {
+  color: #963827;
+}
+@media (max-width: 1100px) {
+  .med-card {
+    padding: 15px 12px;
+    gap: 8px;
+  }
+  .med-cards {
+    gap: 10px;
+  }
+  .med table button {
+    white-space: nowrap;
+  }
+}
+@media (max-width: 760px) {
+  .med-queue thead {
+    display: none;
+  }
+  .med-queue tr {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 10px 14px;
+    align-items: center;
+    padding: 16px;
+    border-top: 1px solid var(--line);
+  }
+  .med-queue tr td {
+    padding: 0;
+    height: auto;
+    border: none;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+  .med-queue td:nth-child(4) {
+    grid-column: 1/3;
+    grid-row: 2;
+    font-size: 13px;
+  }
+  .med-queue td:nth-child(5) {
+    grid-column: 3;
+    grid-row: 1;
+    text-align: right;
+  }
+  .med-queue td:nth-child(6) {
+    grid-column: 3;
+    grid-row: 2;
+  }
+  .med-queue td:nth-child(3) {
+    grid-column: 1/3;
+    grid-row: 3;
+    font-size: 13px;
+  }
+  .med-queue td .med-buttons {
+    justify-content: flex-end;
+    gap: 14px;
+  }
+  .med-cards,
+  .med-cards.two {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .med-card {
+    padding: 10px 14px;
+  }
+  .med-card .med-face {
+    width: 36px;
+    height: 36px;
+    font-size: 15px;
+    border-radius: 12px;
+  }
+  .med-card div {
+    flex: 1;
+  }
+  .med-card p {
+    display: inline;
+    margin-left: 6px;
+  }
+  .med .med-filter {
+    padding: 14px;
+  }
+  .med .med-filter .search {
+    flex: 1;
+    min-width: 140px;
+  }
+  .med .search input {
+    width: 100%;
+  }
+  .med .heading {
+    flex-wrap: wrap;
+  }
+  .med .heading button {
+    padding: 8px 10px;
+  }
+  .med-buttons {
+    gap: 6px;
+  }
+  .med-tabs {
+    gap: 0;
+    justify-content: space-between;
+    font-size: 13px;
+  }
+  .med-dialog {
+    padding: 16px;
+  }
+  .med-rx {
+    grid-template-columns: 1fr 76px;
+    gap: 0 10px;
+    border-bottom: 1px solid var(--line);
+  }
+  .med-block {
+    padding: 14px;
+  }
+  .med-record {
+    gap: 7px;
+    font-size: 13px;
+  }
+  .med .med-line select {
+    max-width: 100%;
+  }
+}

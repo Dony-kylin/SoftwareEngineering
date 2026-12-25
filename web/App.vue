@@ -16,6 +16,7 @@ import { api } from './api.ts'
 import type { Directory, Resident } from '../shared/community.ts'
 import Residents from './modules/base/Residents.vue'
 import medical from './modules/medical/index.ts'
+import Medical from './modules/medical/Medical.vue'
 import care from './modules/care/index.ts'
 import family from './modules/family/index.ts'
 import canteen from './modules/canteen/index.ts'
@@ -108,6 +109,7 @@ onMounted(refresh)
       <div v-if="loading && !data">正在加载社区数据…</div>
       <template v-if="data">
         <Residents v-if="current === '居民档案'" :directory="data" @saved="updateResident" />
+        <Medical v-else-if="current === medical.title" :directory="data" />
         <template v-else-if="service">
           <div class="heading">
             <h1>{{ current }}</h1>
