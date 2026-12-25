@@ -265,8 +265,14 @@ async function save() {
       <template v-else-if="type === '编辑健康档案'">
         <b>{{ resident?.name }} · {{ resident?.address }}</b>
         <label
-          >出生日期<input v-model="edit.birthDate" type="date" min="1900-01-01" :max="data.today"
+          >出生日期<input
+            v-model="edit.birthDate"
+            type="date"
+            min="1900-01-01"
+            :max="data.today"
+            :disabled="resident?.hasIdentityNumber"
         /></label>
+        <small v-if="resident?.hasIdentityNumber">出生日期来自已绑定的身份证，不能单独修改。</small>
         <label>既往史<textarea v-model="edit.history" maxlength="500" rows="2"></textarea></label>
         <label>过敏史<input v-model="edit.allergies" maxlength="500" /></label>
         <label>慢病标签<input v-model="edit.chronic" maxlength="500" /></label>

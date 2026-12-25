@@ -34,7 +34,7 @@ export const registrationTypes = ['户籍', '非户籍'] as const
 export const identityTypes = ['居民身份证', '护照', '其他'] as const
 export const relationships = ['户主', '配偶', '子女', '父母', '其他'] as const
 
-/** 演示库只保存手机号掩码和证件后四位。未采集的项目保持为空。 */
+/** 名录仅返回手机号掩码和证件尾号，完整身份证号只能通过写入请求提交。 */
 export interface ResidentDetails {
   sex: keyof typeof sexNames
   birthDate: string | null
@@ -51,7 +51,8 @@ export interface ResidentDetails {
 }
 
 /** 兼容早期只传姓名和住宅编号的登记请求。审核状态和登记时间由服务端生成。 */
-export interface Registration extends Partial<ResidentDetails> {
+export type ResidentInput = Partial<ResidentDetails> & { identityNumber?: string }
+export interface Registration extends ResidentInput {
   /** 居民姓名。服务端去掉首尾空白后，要求长度为 1 至 32。 */
   name: string
   /** 对应 houses.id，地址变更时只需维护住宅表。 */
@@ -71,6 +72,8 @@ export interface ResidentSummary extends Pick<Registration, 'name' | 'houseId'> 
 }
 
 export interface Resident extends ResidentSummary, ResidentDetails {
+  /** 是否已保存完整号码，仅表示已录入，不表示通过实名认证。 */
+  hasIdentityNumber: boolean
   approvedAt: string | null
   updatedAt: string | null
 }

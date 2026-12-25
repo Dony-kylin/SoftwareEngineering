@@ -21,6 +21,7 @@ import {
   type ResidentDetails,
 } from '../../../shared/community.ts'
 import { api } from '../../api.ts'
+import { parseIdentity } from '../../../shared/identity.ts'
 
 const props = defineProps<{ directory: Directory }>()
 const emit = defineEmits<{ saved: [row: Resident] }>()
@@ -74,6 +75,40 @@ function details(row?: Resident): ResidentDetails {
   }
 }
 const draft = ref(details())
+// 完整号码只在当前弹窗录入。清空号码后恢复原来手填的性别和生日。
+const identityNumber = ref('')
+const parsed = computed(() =>
+  identityNumber.value.trim() ? parseIdentity(identityNumber.value) : null,
+)
+const identityError = computed(() => {
+  const value = parsed.value
+  if (!value) return ''
+  if ('error' in value) return value.error
+  const { sex, birthDate } = draft.value
+  if ((sex === '1' || sex === '2') && sex !== value.sex) return '性别与身份证号不符，请核对后再保存'
+  if (birthDate && birthDate !== value.birthDate) return '出生日期与身份证号不符，请核对后再保存'
+  return ''
+})
+const derived = computed(() =>
+  parsed.value && 'number' in parsed.value && !identityError.value ? parsed.value : null,
+)
+const locked = computed(() => !!selected.value?.hasIdentityNumber || !!derived.value)
+const sex = computed({
+  get: () => derived.value?.sex ?? draft.value.sex,
+  set: (value: ResidentDetails['sex']) => (draft.value.sex = value),
+})
+const birthDate = computed({
+  get: () => derived.value?.birthDate ?? draft.value.birthDate,
+  set: (value: string | null) => (draft.value.birthDate = value),
+})
+function changeType() {
+  identityNumber.value = ''
+  draft.value.identityTail = null
+}
+function onIdentityInput() {
+  draft.value.identityType ??= '居民身份证'
+  error.value = ''
+}
 const heads = computed(() =>
   rows.value.filter(
     (r) =>
@@ -97,6 +132,7 @@ let timer: ReturnType<typeof setTimeout>
 
 // 编辑使用独立副本。只有服务端确认写入后才替换名录中的数据。
 function show(row?: Resident) {
+  identityNumber.value = ''
   selected.value = row
   editing.value = false
   name.value = row?.name ?? ''
@@ -107,11 +143,27 @@ function show(row?: Resident) {
   dialog.value?.showModal()
 }
 async function save() {
-  if (busy.value || (!editing.value && selected.value?.status === 'approved')) return
+  if (
+    busy.value ||
+    identityError.value ||
+    (!editing.value && selected.value?.status === 'approved')
+  )
+    return
   busy.value = true
   error.value = ''
   try {
-    const fields = { ...draft.value, headId: needsHead.value ? draft.value.headId : null }
+    const fields = {
+      ...draft.value,
+      headId: needsHead.value ? draft.value.headId : null,
+      ...(derived.value
+        ? {
+            identityNumber: derived.value.number,
+            identityTail: null,
+            sex: derived.value.sex,
+            birthDate: derived.value.birthDate,
+          }
+        : {}),
+    }
     const result = selected.value
       ? editing.value
         ? await api.supplement(selected.value.id, fields)
@@ -241,6 +293,7 @@ const date = (s: string) => new Date(s).toLocaleDateString('sv-SE')
     ref="dialog"
     class="resident-dialog"
     aria-labelledby="dialog-title"
+    @close="identityNumber = ''"
     @cancel="busy && $event.preventDefault()"
   >
     <form @submit.prevent="save">
@@ -261,7 +314,14 @@ const date = (s: string) => new Date(s).toLocaleDateString('sv-SE')
         </button>
       </div>
       <template v-if="!selected || editing">
-        <p>仅填虚构资料。手机号只保留前三后四位，证件仅填末四位。</p>
+        <p v-if="selected?.hasIdentityNumber">身份证已绑定，证件、性别和出生日期只读。</p>
+        <p v-else-if="derived">
+          <template v-if="draft.identityTail && draft.identityTail !== derived.number.slice(-4)">
+            原尾号 {{ draft.identityTail }} 将更新为 {{ derived.number.slice(-4) }}。
+          </template>
+          请核对虚构号码。保存后仅显示末四位，不能自行换绑。
+        </p>
+        <p v-else>仅填虚构资料。身份证号可自动填写性别和出生日期，保存后仅显示末四位。</p>
         <section class="fields">
           <label
             >居民姓名<input
@@ -286,23 +346,57 @@ const date = (s: string) => new Date(s).toLocaleDateString('sv-SE')
             </select></label
           >
           <label
-            >性别<select v-model="draft.sex">
+            >性别<select v-model="sex" :disabled="locked">
               <option v-for="(label, k) in sexNames" :key="k" :value="k">{{ label }}</option>
             </select></label
           >
-          <label>出生日期<input type="date" v-model="draft.birthDate" min="1900-01-01" /></label>
           <label
-            >证件类型<select v-model="draft.identityType">
+            >出生日期<input type="date" v-model="birthDate" :disabled="locked" min="1900-01-01"
+          /></label>
+          <label
+            >证件类型<select
+              v-model="draft.identityType"
+              :disabled="selected?.hasIdentityNumber"
+              @change="changeType"
+            >
               <option :value="null">未登记</option>
               <option v-for="v in identityTypes" :key="v">{{ v }}</option>
             </select></label
           >
-          <label
+          <label v-if="selected?.hasIdentityNumber"
+            >身份证号<input disabled :value="'**************' + selected.identityTail"
+          /></label>
+          <label v-else-if="!draft.identityType || draft.identityType === '居民身份证'"
+            >身份证号
+            <input
+              v-model.trim="identityNumber"
+              autocomplete="off"
+              spellcheck="false"
+              :required="draft.identityType === '居民身份证' && !draft.identityTail"
+              :placeholder="
+                draft.identityTail
+                  ? '原尾号 ' + draft.identityTail + '，留空保留'
+                  : '18 位号码，末位可为 X'
+              "
+              @input="onIdentityInput"
+              :aria-invalid="!!identityError"
+              :aria-describedby="identityError ? 'identity-error' : undefined"
+            />
+          </label>
+          <label v-else
             >证件末四位<input
               maxlength="4"
               v-model.trim="draft.identityTail"
               placeholder="仅填写末四位"
           /></label>
+          <span
+            v-if="identityError"
+            class="alert"
+            id="identity-error"
+            role="alert"
+            style="grid-column: 1/-1"
+            >{{ identityError }}</span
+          >
           <label
             >常住类型<select v-model="draft.registrationType">
               <option :value="null">未登记</option>
@@ -310,10 +404,7 @@ const date = (s: string) => new Date(s).toLocaleDateString('sv-SE')
             </select></label
           >
           <label
-            >入住日期<input
-              type="date"
-              v-model="draft.movedIn"
-              :min="draft.birthDate || '1900-01-01'"
+            >入住日期<input type="date" v-model="draft.movedIn" :min="birthDate || '1900-01-01'"
           /></label>
           <label
             >与户主关系<select v-model="draft.relationship">
@@ -358,7 +449,13 @@ const date = (s: string) => new Date(s).toLocaleDateString('sv-SE')
         <dt>证件</dt>
         <dd>
           {{ selected.identityType || '未登记' }}
-          {{ selected.identityTail ? '尾号 ' + selected.identityTail : '' }}
+          <template v-if="selected.hasIdentityNumber"
+            >**************{{ selected.identityTail }}</template
+          >
+          <template v-else-if="selected.identityTail"
+            >尾号 {{ selected.identityTail
+            }}{{ selected.identityType === '居民身份证' ? '（待补录）' : '' }}</template
+          >
         </dd>
         <dt>本人手机</dt>
         <dd>{{ selected.mobile || '未登记' }}</dd>
@@ -400,6 +497,7 @@ const date = (s: string) => new Date(s).toLocaleDateString('sv-SE')
           class="primary"
           :disabled="
             busy ||
+            !!identityError ||
             (!selected && (!name.trim() || !houseId)) ||
             ((!selected || editing) && !!needsHead && !draft.headId)
           "

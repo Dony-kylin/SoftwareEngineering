@@ -1,6 +1,6 @@
 # 智慧社区数据库设计与变更记录
 
-**当前数据库版本为 3，最后核对日期为 2026-12-25。** 本文记录已实现的结构。讨论中的设计放在「待定设计」，完成迁移和验证后再写入数据字典与变更记录。
+**当前数据库版本为 4，最后核对日期为 2026-12-25。** 本文记录已实现的结构。讨论中的设计放在「待定设计」，完成迁移和验证后再写入数据字典与变更记录。
 
 ## 版本记录
 
@@ -8,6 +8,7 @@
 
 | 版本 | 日期 | 变更内容与原因 | 对已有数据的影响 | 迁移脚本 |
 | --- | --- | --- | --- | --- |
+| 3 → 4 | 2026-12-25 | 居民可录入完整身份证号，增加加密存储、查重索引和绑定保护 | 既有证件尾号保留，不推算完整号码。居民主键和医疗外键保持不变 | [004-identity.sql](../server/migrations/004-identity.sql) |
 | 2 → 3 | 2026-12-25 | 扩展居民、家庭、住宅、网格与医生档案。居民和医疗共用出生日期 | 保留主键、住址、审核状态、预约和病历，迁移原有生日。仅为匹配初始样例的记录补充虚构资料 | [003-community.sql](../server/migrations/003-community.sql) |
 | 1 → 2 | 2026-12-25 | [社区医疗](medical.md) 新增 6 张表，支持档案、门诊、处方、疫苗与库存 | 既有居民、住宅、医生及审核状态不变。新增 3 种虚构药品与 2 种虚构疫苗 | [002-medical.sql](../server/migrations/002-medical.sql) |
 | 0 → 1 | 2026-12-24 | 创建住宅、医生、居民三张表，支持居民关联住宅及审核入档 | 空库首次写入 25 条虚构记录，版本 1 重启时保留已有数据 | [001-initial.sql](../server/migrations/001-initial.sql) |
@@ -16,14 +17,15 @@
 
 项目使用 SQLite，默认文件为 `data/community.sqlite`，可用 `DB_PATH` 修改。每名成员维护自己的本地数据。Git 共享迁移脚本和本文档。
 
-[数据库初始化代码](../server/database.ts) 开启外键检查，在事务中读取 `PRAGMA user_version` 并按 `migrations` 数组顺序执行剩余脚本。空库依次执行 001、002、003，版本 1 执行 002 和 003，版本 2 仅执行 003，版本 3 跳过升级。遇到未知版本拒绝启动。新增脚本还需追加到数组末尾。
+[数据库初始化代码](../server/database.ts) 开启外键检查，在事务中读取 `PRAGMA user_version` 并按 `migrations` 数组顺序执行剩余脚本。空库依次执行 001 至 004，旧库从下一版本开始执行，例如版本 3 只执行 004。版本 4 跳过升级。遇到未知版本拒绝启动。新增脚本还需追加到数组末尾。
 
 脚本失败时，未提交的事务会随连接关闭而回滚。升级前先停服并备份，旧分支使用单独的 DB_PATH。不要手工降低版本号。若多个分支使用同一迁移编号，合并前比对脚本和实际表结构，协调编号和各自的升级路径。
 
-## 版本 3 的设计依据
+## 设计依据
 
 这里将公开表单中的常见信息项转换成适合单社区课程项目的 SQLite 结构。字段名、家庭关联方式和脱敏策略是项目约定，各地实际系统会有差异。
 
+- 身份证号结构及校验码参照 [GB 11643—1999《公民身份号码》](https://zjw.beijing.gov.cn/Portals/0/zhuanti/fazhan/%E8%BA%AB%E4%BB%BD%E8%AF%81GB11643-1999.pdf#page=3)。项目仅校验格式、日期、性别和校验码，不核实区划沿革、姓名或证件真伪。
 - 性别代码、常住类型、出生日期和联系人参照[国家基本公共卫生服务规范（第三版）个人基本信息表](https://dghb.dg.gov.cn/attachment/0/229/229312/4128171.pdf#page=10)。年龄由出生日期计算，避免年龄字段过期。
 - 人房关联、家庭关系和住房用途参照[晋江市梅岭街道社区网格化管理基础信息采集方案附件 2](https://www.jinjiang.gov.cn/xxgk/ghjh/qygh/201903/t20190325_1545916.htm)。小区、楼栋、单元、楼层和房间字段参考[基层社区管理服务平台房屋信息需求](https://zfcg.henan.gov.cn/cmsweb81e27e/guancheng/rootfiles/2025/01/27/6dbbf89e931e40fc82c908a9abb23d9f.pdf#page=44)。
 - 医生职称、专业方向和机构参照[武汉常青花园社区卫生服务中心医生出诊信息表](https://www.dxh.gov.cn/XWZX/LKGYW/202304/P020230417342766883936.pdf#page=10)。本项目不导入真实医生或居民资料。
@@ -55,6 +57,9 @@ erDiagram
         INTEGER head_id FK
         TEXT relationship
         TEXT birth_date
+        TEXT identity_tail
+        BLOB identity_ciphertext
+        BLOB identity_digest UK
         TEXT status
         TEXT created_at
     }
@@ -97,7 +102,9 @@ erDiagram
 | `sex` | TEXT | 性别代码 | 0 未知（默认）、1 男、2 女、9 未说明 |
 | `birth_date` / `moved_in` | TEXT | 出生日期 / 入住日期 | 可空，接口接受 1900 年起至今天的有效日期，入住不能早于出生 |
 | `registration_type` | TEXT | 常住类型 | 户籍、非户籍或待补录 |
-| `identity_type` / `identity_tail` | TEXT | 证件类别 / 末四位 | 居民身份证、护照、其他。仅存大写字母或数字尾号，不作唯一标识 |
+| `identity_type` / `identity_tail` | TEXT | 证件类别 / 末四位 | 居民身份证、护照、其他。尾号用于显示和搜索，可重复 |
+| `identity_ciphertext` | BLOB | 完整身份证号密文包 | 可空。12 字节随机向量、16 字节认证标签和 18 字节密文，共 46 字节 |
+| `identity_digest` | BLOB | 规范化号码的 HMAC-SHA256 查重值 | 32 字节，与密文同时为空或同时有值。唯一索引 `residents_identity_unique` 只约束非空值 |
 | `mobile` / `contact_mobile` | TEXT | 本人 / 紧急联系人手机 | 可空，入库前遮蔽中间四位，无法还原完整号码 |
 | `contact_name` | TEXT | 紧急联系人姓名 | 填写联系人手机时必填，可为社区外人员 |
 | `head_id` | INTEGER | 同住户主的居民编号 | 自引用外键，户主本人和未绑定者留空 |
@@ -110,6 +117,13 @@ erDiagram
 
 管理端通过 `GET /api/directory` 查询全部登记，`PATCH /api/residents/:id` 用于管理员补录，保留原姓名、住宅和审核状态。业务选人接口 `GET /api/residents` 仅返回已入档摘要，省略联系人、证件及手机号。管理端尚无登录隔离，所有界面仅限本机虚构数据演示。字段类型见[共享类型定义](../shared/community.ts)。
 
+#### 身份证录入与补录
+
+1. 「居民档案 → 登记居民」或「详情 / 审核 → 补录资料」可提交字符串 `identityNumber`。前后端共用[号码校验](../shared/identity.ts)，接收 18 位号码，末尾小写 x 转大写。出生日期限 1900 年起至今天，补齐空缺的生日和性别，冲突时返回 400。
+2. 旧请求可继续只传姓名和住宅，或只登记证件类型与末四位。补录完整号码后，系统改用号码中的末四位。待审核和已入档的完整号码一起查重，重复返回 409。没有完整号码的档案无法参与查重。
+3. [服务端](../server/identity.ts)使用 [Node.js Crypto](https://nodejs.org/api/crypto.html) 的 AES-256-GCM 加密，另用独立密钥计算查重值。两个密钥分别占同一文件的前后 32 字节，按[环境说明](setup.md)单独备份。管理端返回 `hasIdentityNumber`、证件类型与末四位，接口不返回完整号码、密文或查重值。
+4. 绑定后，居民和医疗接口均限制修改出生日期。触发器 `residents_identity_guard` 同时保护证件类型、尾号、密文、查重值和性别。其他资料仍可修改。当前没有换绑或纠错入口，保存前请核对虚构号码。
+
 ### 医生表 `doctors`
 
 | 字段 | 类型 | 含义 | 约束与默认值 |
@@ -121,7 +135,7 @@ erDiagram
 | `title` | TEXT | 医师职称 | 可空 |
 | `specialty` | TEXT | 专业方向 | 可空 |
 
-### 医疗表（版本 3）
+### 医疗表（版本 4）
 
 下表中 `I` 代表 INTEGER，`T` 代表 TEXT。除标注可空的字段外，其余字段均非空。日期按北京时间的 YYYY-MM-DD 记录，时间戳为 SQLite 的 UTC 时间。
 
@@ -152,13 +166,14 @@ PRAGMA foreign_key_check;
 SELECT COUNT(*) AS house_count FROM houses;
 SELECT COUNT(*) AS doctor_count FROM doctors;
 SELECT status, COUNT(*) AS resident_count FROM residents GROUP BY status;
+SELECT COUNT(identity_digest) AS bound_identities FROM residents;
 SELECT COUNT(*) AS drugs FROM med_drugs;
 SELECT COUNT(*) AS vaccines FROM med_vaccines;
 SELECT COUNT(*) AS bookings FROM med_bookings;
 SELECT COUNT(*) AS visits FROM med_visits;
 ```
 
-当前预期版本为 3。外键检查应返回零行。[基础库升级测试](../tests/community-v3.test.ts)验证版本 2 迁移、家庭关联、资料遮蔽与医疗联动。[医疗测试](../tests/medical.test.ts)验证版本 1 起步的升级过程、重启库存与业务约束。
+当前预期版本为 4，新库的 `bound_identities` 为 0。[身份证测试](../tests/identity.test.ts)覆盖版本 3 升级、补录、加密查重和密钥检查。外键检查应返回零行。[基础库升级测试](../tests/community-v3.test.ts)验证版本 2 迁移、家庭关联、资料遮蔽与医疗联动。[医疗测试](../tests/medical.test.ts)验证版本 1 起步的升级过程、重启库存与业务约束。
 
 ## 待定设计
 

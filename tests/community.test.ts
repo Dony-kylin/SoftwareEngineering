@@ -57,7 +57,8 @@ test('先登记再审核，业务列表只返回已通过的档案', async (t) =
 test('重启保留新档案且不重复写入初始数据', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'community-'))
   const path = join(dir, 'test.sqlite')
-  let app = createApp(path)
+  const key = join(dir, 'identity.key')
+  let app = createApp(path, key)
   try {
     const list = async () => (await app.inject('/api/directory')).json<Directory>().residents
     const count = (await list()).length
@@ -68,7 +69,7 @@ test('重启保留新档案且不重复写入初始数据', async () => {
     })
     assert.equal(response.statusCode, 201)
     await app.close()
-    app = createApp(path)
+    app = createApp(path, key)
     const rows = await list()
     assert.equal(rows.length, count + 1)
     assert.equal(rows[0].name, '存储测试')

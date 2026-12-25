@@ -142,6 +142,16 @@ export function registerMedical(app: FastifyInstance, db: DatabaseSync) {
       '请核实接种禁忌',
     )
     return transaction(() => {
+      // 居民绑定身份证后，仍可编辑健康资料，但不能借此改写或清空生日。
+      check(
+        !db
+          .prepare(
+            'SELECT id FROM residents WHERE id=? AND identity_digest IS NOT NULL AND birth_date IS NOT ?',
+          )
+          .get(id, birthDate),
+        '已绑定身份证，不能修改出生日期',
+        409,
+      )
       // 保留旧版医疗表单的出生日期入口，但统一写回居民主表。
       const changed = db
         .prepare(
