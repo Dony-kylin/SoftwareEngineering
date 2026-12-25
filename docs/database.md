@@ -1,6 +1,6 @@
 # 智慧社区数据库设计与变更记录
 
-**当前数据库版本为 2，最后核对日期为 2026-12-25。** 本文记录已实现的结构。讨论中的设计放在「待定设计」，完成迁移和验证后再写入数据字典与变更记录。
+**当前数据库版本为 3，最后核对日期为 2026-12-25。** 本文记录已实现的结构。讨论中的设计放在「待定设计」，完成迁移和验证后再写入数据字典与变更记录。
 
 ## 版本记录
 
@@ -8,6 +8,7 @@
 
 | 版本 | 日期 | 变更内容与原因 | 对已有数据的影响 | 迁移脚本 |
 | --- | --- | --- | --- | --- |
+| 2 → 3 | 2026-12-25 | 扩展居民、家庭、住宅、网格与医生档案。居民和医疗共用出生日期 | 保留主键、住址、审核状态、预约和病历，迁移原有生日。仅为匹配初始样例的记录补充虚构资料 | [003-community.sql](../server/migrations/003-community.sql) |
 | 1 → 2 | 2026-12-25 | [社区医疗](medical.md) 新增 6 张表，支持档案、门诊、处方、疫苗与库存 | 既有居民、住宅、医生及审核状态不变。新增 3 种虚构药品与 2 种虚构疫苗 | [002-medical.sql](../server/migrations/002-medical.sql) |
 | 0 → 1 | 2026-12-24 | 创建住宅、医生、居民三张表，支持居民关联住宅及审核入档 | 空库首次写入 25 条虚构记录，版本 1 重启时保留已有数据 | [001-initial.sql](../server/migrations/001-initial.sql) |
 
@@ -15,15 +16,24 @@
 
 项目使用 SQLite，默认文件为 `data/community.sqlite`，可用 `DB_PATH` 修改。每名成员维护自己的本地数据。Git 共享迁移脚本和本文档。
 
-[数据库初始化代码](../server/database.ts) 开启外键检查，在事务中读取 `PRAGMA user_version` 并按 `migrations` 数组顺序执行剩余脚本。空库依次执行 001、002，旧版 1 只执行 002，版本 2 跳过升级。遇到未知版本拒绝启动。新增脚本还需追加到数组末尾。
+[数据库初始化代码](../server/database.ts) 开启外键检查，在事务中读取 `PRAGMA user_version` 并按 `migrations` 数组顺序执行剩余脚本。空库依次执行 001、002、003，版本 1 执行 002 和 003，版本 2 仅执行 003，版本 3 跳过升级。遇到未知版本拒绝启动。新增脚本还需追加到数组末尾。
 
-版本 2 的升级与验证由医疗模块维护。脚本失败时，未提交的事务会随连接关闭而回滚。切回仅支持版本 1 的分支时，应停服并改用独立库或升级前的备份。不要手工降低版本号。若其他分支也占用 002，合并前协调脚本顺序，对不同结构的开发库分别备份，不能仅凭相同的数字判断迁移已应用。
+脚本失败时，未提交的事务会随连接关闭而回滚。升级前先停服并备份，旧分支使用单独的 DB_PATH。不要手工降低版本号。若多个分支使用同一迁移编号，合并前比对脚本和实际表结构，协调编号和各自的升级路径。
+
+## 版本 3 的设计依据
+
+这里将公开表单中的常见信息项转换成适合单社区课程项目的 SQLite 结构。字段名、家庭关联方式和脱敏策略是项目约定，各地实际系统会有差异。
+
+- 性别代码、常住类型、出生日期和联系人参照[国家基本公共卫生服务规范（第三版）个人基本信息表](https://dghb.dg.gov.cn/attachment/0/229/229312/4128171.pdf#page=10)。年龄由出生日期计算，避免年龄字段过期。
+- 人房关联、家庭关系和住房用途参照[晋江市梅岭街道社区网格化管理基础信息采集方案附件 2](https://www.jinjiang.gov.cn/xxgk/ghjh/qygh/201903/t20190325_1545916.htm)。小区、楼栋、单元、楼层和房间字段参考[基层社区管理服务平台房屋信息需求](https://zfcg.henan.gov.cn/cmsweb81e27e/guancheng/rootfiles/2025/01/27/6dbbf89e931e40fc82c908a9abb23d9f.pdf#page=44)。
+- 医生职称、专业方向和机构参照[武汉常青花园社区卫生服务中心医生出诊信息表](https://www.dxh.gov.cn/XWZX/LKGYW/202304/P020230417342766883936.pdf#page=10)。本项目不导入真实医生或居民资料。
 
 ## 表关系
 
 ```mermaid
 erDiagram
     houses ||--o{ residents : "容纳"
+    residents |o--o{ residents : "同住户主与家庭成员"
     residents ||--o| med_profiles : "补充医疗资料"
     residents ||--o{ med_bookings : "预约"
     doctors |o--o{ med_bookings : "门诊"
@@ -34,11 +44,17 @@ erDiagram
     houses {
         INTEGER id PK
         TEXT address UK
+        TEXT community
+        TEXT grid
+        TEXT estate
     }
     residents {
         INTEGER id PK
         TEXT name
         INTEGER house_id FK
+        INTEGER head_id FK
+        TEXT relationship
+        TEXT birth_date
         TEXT status
         TEXT created_at
     }
@@ -46,6 +62,8 @@ erDiagram
         INTEGER id PK
         TEXT name
         TEXT department
+        TEXT institution
+        TEXT title
     }
 ```
 
@@ -60,7 +78,12 @@ erDiagram
 | 字段 | 类型 | 含义 | 约束与默认值 |
 | --- | --- | --- | --- |
 | `id` | INTEGER | 住宅编号 | 主键 |
-| `address` | TEXT | 楼栋、单元和房号组成的完整地址 | 非空且唯一 |
+| `address` | TEXT | 历史住宅地址，供旧接口和界面展示 | 保留原非空唯一约束，新增小区若门牌相同需在该列加小区前缀 |
+| `community` / `grid` | TEXT | 社区名称 / 管理网格 | 允许为空 |
+| `estate` | TEXT | 所属小区，区别于管理该小区的社区 | 允许为空 |
+| `building` / `unit` / `room` | TEXT | 楼栋、单元和房号，保留前导零或字母 | 字段齐全时与社区、小区联合唯一 |
+| `floor` / `area_m2` | INTEGER / REAL | 所在楼层 / 面积（平方米） | 允许为空，面积须大于零 |
+| `use_type` | TEXT | 住宅使用情况 | 自住、出租、空置或其他。空置房首位居民审核通过时清空待核实 |
 
 ### 居民表 `residents`
 
@@ -71,10 +94,21 @@ erDiagram
 | `house_id` | INTEGER | 关联住宅编号 | 非空，外键引用 `houses.id` |
 | `status` | TEXT | 审核状态 | 非空，仅允许 `pending` 和 `approved`，默认 `pending` |
 | `created_at` | TEXT | 登记时间 | 非空，默认当前 UTC 时间，格式为 `YYYY-MM-DDTHH:mm:ss.sssZ` |
+| `sex` | TEXT | 性别代码 | 0 未知（默认）、1 男、2 女、9 未说明 |
+| `birth_date` / `moved_in` | TEXT | 出生日期 / 入住日期 | 可空，接口接受 1900 年起至今天的有效日期，入住不能早于出生 |
+| `registration_type` | TEXT | 常住类型 | 户籍、非户籍或待补录 |
+| `identity_type` / `identity_tail` | TEXT | 证件类别 / 末四位 | 居民身份证、护照、其他。仅存大写字母或数字尾号，不作唯一标识 |
+| `mobile` / `contact_mobile` | TEXT | 本人 / 紧急联系人手机 | 可空，入库前遮蔽中间四位，无法还原完整号码 |
+| `contact_name` | TEXT | 紧急联系人姓名 | 填写联系人手机时必填，可为社区外人员 |
+| `head_id` | INTEGER | 同住户主的居民编号 | 自引用外键，户主本人和未绑定者留空 |
+| `relationship` | TEXT | 与户主的关系 | 户主、配偶、子女、父母、其他或未绑定 |
+| `approved_at` / `updated_at` | TEXT | 审核通过 / 最近资料更新时间 | UTC 时间，未发生或无法确定时留空，不推算旧审核时间 |
+
+例如 R0001 和 R0002 同住 1 号楼 1 单元 302 室。R0001 是户主，R0002 通过 `head_id=1` 绑定为配偶。一套房可有多户，不能仅凭同住推断亲属关系。接口只允许选择同一住宅已入档的户主，数据库触发器阻止自指、跨房绑定以及直接解除仍有关联成员的户主身份。
 
 [基础数据接口](../server/modules/base.ts) 将新登记的居民设为 `pending`（待审核），审核通过后改为 `approved`（已入档）。数据库约束限定状态取值，接口负责阻止重复审核。
 
-管理端通过 `GET /api/directory` 查询全部登记。四个服务模块通过 `GET /api/residents` 获取已入档居民。接口中的 `houseId` 和 `createdAt` 分别对应 `house_id` 和 `created_at`，`address` 来自住宅表的关联查询。字段类型见[共享类型定义](../shared/community.ts)。
+管理端通过 `GET /api/directory` 查询全部登记，`PATCH /api/residents/:id` 用于管理员补录，保留原姓名、住宅和审核状态。业务选人接口 `GET /api/residents` 仅返回已入档摘要，省略联系人、证件及手机号。管理端尚无登录隔离，所有界面仅限本机虚构数据演示。字段类型见[共享类型定义](../shared/community.ts)。
 
 ### 医生表 `doctors`
 
@@ -83,14 +117,17 @@ erDiagram
 | `id` | INTEGER | 医生编号 | 主键 |
 | `name` | TEXT | 医生姓名 | 非空，可重名 |
 | `department` | TEXT | 所属科室 | 非空，目前直接保存科室名称 |
+| `institution` | TEXT | 执业机构 | 可空 |
+| `title` | TEXT | 医师职称 | 可空 |
+| `specialty` | TEXT | 专业方向 | 可空 |
 
-### 医疗表（版本 2）
+### 医疗表（版本 3）
 
 下表中 `I` 代表 INTEGER，`T` 代表 TEXT。除标注可空的字段外，其余字段均非空。日期按北京时间的 YYYY-MM-DD 记录，时间戳为 SQLite 的 UTC 时间。
 
 | 表 | 主键、外键 | 其他字段、默认值与约束 |
 | --- | --- | --- |
-| `med_profiles` 健康档案 | `resident_id` I，主键并引用居民 | `birth_date` T 出生日期可空。既往史 `history`、过敏史 `allergies`、慢病标签 `chronic` 均为 T，默认空串。接种禁忌 `screening` T 默认 unknown，另可取 clear、blocked。`updated_at` T 默认当前时间，更新档案时刷新 |
+| `med_profiles` 健康档案 | `resident_id` I，主键并引用居民 | 既往史 `history`、过敏史 `allergies`、慢病标签 `chronic` 均为 T，默认空串。接种禁忌 `screening` T 默认 unknown，另可取 clear、blocked。`updated_at` T 默认当前时间，更新档案时刷新 |
 | `med_vaccines` 疫苗目录 | `id` I 主键 | `name` T 名称唯一。`min_age`、`max_age` I 为最小和最大模拟周岁，满足 0 ≤ 最小值 ≤ 最大值。可用库存 `stock` I ≥ 0 |
 | `med_drugs` 药品目录 | `id` I 主键 | `name` T 药名、`spec` T 规格，二者联合唯一。可用库存 `stock` I ≥ 0 |
 | `med_bookings` 挂号及接种预约 | `id` I 主键，`resident_id` I 引用居民。`doctor_id` I 引用医生与 `vaccine_id` I 引用疫苗，两列恰有一列可取非空值 | `day` T 预约日，`period` T 现场、上午或下午。`status` T 默认 booked，另可取 cancelled、done。`created_at` T 默认当前时间。`finished_at` T 处理时间仅在 booked 时为空 |
@@ -103,6 +140,7 @@ erDiagram
 - 号源上限由[共享规则](../shared/medical.ts)设置。[医疗接口](../server/modules/medical.ts)在写事务内检查号源、扣减或退还疫苗。接种完成时沿用预约记录，避免重复扣减。已过期未处理的接种预约需手动取消才能释放库存。
 - 问诊归档同时保存病历、处方明细、扣减药品并完成挂号。任一操作失败整笔回滚。医生从预约关联，药名和规格从目录关联。当前目录只支持登记与补货。
 - 健康档案在页面上按居民编号汇总个人资料、病历和接种记录。未补录资料的居民也能挂号，不自动生成虚构病史。
+- 003 先将医疗表中的出生日期迁至 `residents.birth_date`，再删除旧列。医疗接口仍返回 birthDate，保存时在一个事务中写入居民生日和医疗资料。直接读表的代码须改用居民表。
 
 ## 初始数据与核对方法
 
@@ -120,7 +158,7 @@ SELECT COUNT(*) AS bookings FROM med_bookings;
 SELECT COUNT(*) AS visits FROM med_visits;
 ```
 
-当前预期版本为 2。外键检查应返回零行。[医疗测试](../tests/medical.test.ts)覆盖空库初始化、旧库保留居民数据、重启保留库存和外键完整性。
+当前预期版本为 3。外键检查应返回零行。[基础库升级测试](../tests/community-v3.test.ts)验证版本 2 迁移、家庭关联、资料遮蔽与医疗联动。[医疗测试](../tests/medical.test.ts)验证版本 1 起步的升级过程、重启库存与业务约束。
 
 ## 待定设计
 
@@ -128,7 +166,7 @@ SELECT COUNT(*) AS visits FROM med_visits;
 
 | 模块 | 后续需要共同确认的问题 |
 | --- | --- |
-| 基础数据 | 如何核验居民身份、绑定家庭成员、记录审核人和审核时间？ |
+| 基础数据 | 如何核验居民身份、处理异址家庭、记录审核人及保留历次变更？ |
 | 社区医疗 | 哪些健康档案字段供家庭医生、颐养和食堂查询？ |
 | 颐养床位 | 怎样保证同一床位不能同时分配给两位居民？ |
 | 家庭医生 | 签约、随访和解约记录如何关联居民与医生？ |

@@ -54,6 +54,8 @@ function navigate(title: string) {
 function updateResident(row: Resident) {
   if (!data.value) return
   const rows = data.value.residents
+  const home = data.value.houses.find((h) => h.id === row.houseId)
+  if (row.status === 'approved' && home?.useType === '空置') home.useType = null
   const index = rows.findIndex((resident) => resident.id === row.id)
   if (index === -1) rows.unshift(row)
   else rows[index] = row
@@ -112,7 +114,7 @@ onMounted(refresh)
       <div v-if="loading && !data">正在加载社区数据…</div>
       <template v-if="data">
         <Residents v-if="current === '居民档案'" :directory="data" @saved="updateResident" />
-        <Medical v-else-if="current === medical.title" :directory="data" />
+        <Medical v-else-if="current === medical.title" :directory="data" @profile-saved="refresh" />
         <template v-else-if="service">
           <div class="heading">
             <h1>{{ current }}</h1>
@@ -140,14 +142,22 @@ onMounted(refresh)
               <thead>
                 <tr>
                   <th>住宅编号</th>
+                  <th>社区 / 网格</th>
                   <th>住宅地址</th>
+                  <th>楼层</th>
+                  <th>面积（㎡）</th>
+                  <th>使用情况</th>
                   <th>已入档人数</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="house in data.houses" :key="house.id">
                   <td>H{{ String(house.id).padStart(4, '0') }}</td>
-                  <td>{{ house.address }}</td>
+                  <td>{{ house.community || '待补录' }}<br />{{ house.grid || '—' }}</td>
+                  <td>{{ house.estate }}<br v-if="house.estate" />{{ house.address }}</td>
+                  <td>{{ house.floor ?? '—' }}</td>
+                  <td>{{ house.areaM2?.toFixed(1) ?? '—' }}</td>
+                  <td>{{ house.useType || '待核实' }}</td>
                   <td>
                     {{
                       data.residents.filter(
@@ -164,6 +174,9 @@ onMounted(refresh)
                   <th>医生编号</th>
                   <th>姓名</th>
                   <th>科室</th>
+                  <th>职称</th>
+                  <th>执业机构</th>
+                  <th>专业方向</th>
                 </tr>
               </thead>
               <tbody>
@@ -171,6 +184,9 @@ onMounted(refresh)
                   <td>D{{ String(doctor.id).padStart(4, '0') }}</td>
                   <td>{{ doctor.name }}</td>
                   <td>{{ doctor.department }}</td>
+                  <td>{{ doctor.title || '—' }}</td>
+                  <td>{{ doctor.institution || '—' }}</td>
+                  <td>{{ doctor.specialty || '—' }}</td>
                 </tr>
               </tbody>
             </table>

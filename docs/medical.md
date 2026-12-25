@@ -6,6 +6,7 @@
 
 | 日期 | 版本 | 数据库版本 | 已实现功能 | 验证 |
 | --- | --- | --- | --- | --- |
+| 2026-12-25 | 医疗 1.1 | 3 | 居民和健康档案共用出生日期，保留已有病史与接种禁忌核验。出诊卡显示医生职称 | 版本 2 迁移、双向同步、写入回滚、浏览器登记与接诊 |
 | 2026-12-25 | 医疗 1.0 注释补充 | 2 | 为共享类型、页面交互、业务校验、库存事务和迁移代码补充中文注释，业务逻辑与表结构不变 | 代码差异检查、自动化测试与前端构建 |
 | 2026-12-25 | 医疗 1.0 | 2 | 门诊预约、接诊与处方、病历归档、复诊提示、档案补录、疫苗预约与登记、药房库存和复核 | 旧库升级及接口测试，桌面浏览器连续操作和手机宽度预约、取消 |
 | 2026-12-24 | 医疗 0.1 | 1 | 模块入口与流程说明 | 基础名录可读 |
@@ -65,7 +66,7 @@ flowchart LR
 | 方法与相对路径 | 请求与结果 |
 | --- | --- |
 | GET 根路径 | 返回日期窗口、健康资料、预约、药品、疫苗、病历及处方明细。演示库数据量小，当前一次读取全部医疗数据 |
-| PUT /profiles/:id | 按居民编号保存出生日期、病史、过敏史、慢病标签和禁忌核验结果 |
+| PUT /profiles/:id | 出生日期写入居民表，病史、过敏史、慢病标签和禁忌核验写入医疗表。任一项失败时全部回滚 |
 | POST /bookings | 传 residentId、day、period，doctorId 和 vaccineId 二选一。成功返回 201 |
 | POST /bookings/:id/cancel | 取消未办结预约，疫苗预约同时退回库存 |
 | POST /bookings/:id/visit | 提交主诉、现病史、诊断、处理意见、复诊日和处方数组，完成门诊挂号 |
@@ -77,5 +78,5 @@ flowchart LR
 
 - 前端入口在 [Medical.vue](../web/modules/medical/Medical.vue)，表单在 [MedicalDialog.vue](../web/modules/medical/MedicalDialog.vue)，请求和余号逻辑在 [model.ts](../web/modules/medical/model.ts)。样式限制在医疗页面内。
 - 公共文件涉及 `web/App.vue` 的模块挂载、`web/api.ts` 的请求函数导出、`server/app.ts` 的路由注册和 `server/database.ts` 的迁移顺序。合并时保留其他模块的挂载与路由。
-- [002-medical.sql](../server/migrations/002-medical.sql) 只新增医疗表和示例目录。其他分支若已有版本 2，合并前先比对脚本和各自的升级路径。原有 001 不变。不要直接拿一个分支的版本 2 开发库覆盖另一个分支。
+- [002-medical.sql](../server/migrations/002-medical.sql) 创建医疗表。[003-community.sql](../server/migrations/003-community.sql) 将出生日期迁至居民表，医疗端继续通过 birthDate 读写。查询通过左连接覆盖所有已入档居民，未填医疗资料时禁忌核验默认为未知。合并时先核对迁移顺序与实际表结构。
 - 运行 `node --test tests/medical.test.ts` 检查医疗模块，运行 `npm.cmd run check` 检查全项目。合并后使用新的 DB_PATH 以及升级前旧库的副本分别验证。

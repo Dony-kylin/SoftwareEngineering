@@ -10,7 +10,16 @@ import {
   ChevronRight,
   X,
 } from '@lucide/vue'
-import type { Directory, Resident } from '../../../shared/community.ts'
+import {
+  sexNames,
+  identityTypes,
+  registrationTypes,
+  relationships,
+  houseLabel,
+  type Directory,
+  type Resident,
+  type ResidentDetails,
+} from '../../../shared/community.ts'
 import { api } from '../../api.ts'
 
 const props = defineProps<{ directory: Directory }>()
@@ -23,13 +32,21 @@ const size = 6
 const rows = computed(() => props.directory.residents)
 const pending = computed(() => rows.value.filter((r) => r.status === 'pending').length)
 const code = (id: number) => 'R' + String(id).padStart(4, '0')
+const houses = computed(() => new Map(props.directory.houses.map((h) => [h.id, h])))
+const home = (id: number) => houses.value.get(id)
 const filtered = computed(() =>
   rows.value.filter(
     (r) =>
       (filter.value === 'all' || r.status === filter.value) &&
-      [r.name, r.address, code(r.id)].some((s) =>
-        s.replaceAll(' ', '').includes(query.value.toUpperCase().replaceAll(' ', '')),
-      ),
+      [
+        r.name,
+        r.address,
+        code(r.id),
+        r.mobile ?? '',
+        r.identityTail ?? '',
+        home(r.houseId)?.grid ?? '',
+        home(r.houseId)?.estate ?? '',
+      ].some((s) => s.replaceAll(' ', '').includes(query.value.toUpperCase().replaceAll(' ', ''))),
   ),
 )
 const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length / size)))
@@ -40,28 +57,66 @@ const dialog = ref<HTMLDialogElement>()
 const selected = ref<Resident>()
 const name = ref('')
 const houseId = ref(0)
+const editing = ref(false)
+function details(row?: Resident): ResidentDetails {
+  return {
+    sex: row?.sex ?? '0',
+    birthDate: row?.birthDate ?? null,
+    mobile: row?.mobile ?? null,
+    identityType: row?.identityType ?? null,
+    identityTail: row?.identityTail ?? null,
+    registrationType: row?.registrationType ?? null,
+    contactName: row?.contactName ?? null,
+    contactMobile: row?.contactMobile ?? null,
+    movedIn: row?.movedIn ?? null,
+    relationship: row?.relationship ?? null,
+    headId: row?.headId ?? null,
+  }
+}
+const draft = ref(details())
+const heads = computed(() =>
+  rows.value.filter(
+    (r) =>
+      r.houseId === houseId.value &&
+      r.relationship === '户主' &&
+      r.status === 'approved' &&
+      r.id !== selected.value?.id,
+  ),
+)
+const family = computed(() => {
+  const r = selected.value
+  if (!r?.relationship) return []
+  const headId = r.headId ?? r.id
+  return rows.value.filter((m) => m.id !== r.id && (m.headId === headId || m.id === headId))
+})
+const needsHead = computed(() => draft.value.relationship && draft.value.relationship !== '户主')
 const busy = ref(false)
 const error = ref('')
 const notice = ref('')
 let timer: ReturnType<typeof setTimeout>
 
-// 同一个弹窗用于三种操作。无记录时登记，待审时允许通过，已入档时只读。
+// 编辑使用独立副本。只有服务端确认写入后才替换名录中的数据。
 function show(row?: Resident) {
   selected.value = row
-  name.value = ''
-  houseId.value = 0
+  editing.value = false
+  name.value = row?.name ?? ''
+  houseId.value = row?.houseId ?? 0
+  draft.value = details(row)
   error.value = ''
   notice.value = ''
   dialog.value?.showModal()
 }
 async function save() {
-  if (busy.value || selected.value?.status === 'approved') return
+  if (busy.value || (!editing.value && selected.value?.status === 'approved')) return
   busy.value = true
   error.value = ''
   try {
+    const fields = { ...draft.value, headId: needsHead.value ? draft.value.headId : null }
     const result = selected.value
-      ? await api.approve(selected.value.id)
-      : await api.register({ name: name.value, houseId: houseId.value })
+      ? editing.value
+        ? await api.supplement(selected.value.id, fields)
+        : await api.approve(selected.value.id)
+      : await api.register({ name: name.value, houseId: houseId.value, ...fields })
     emit('saved', result)
     if (!selected.value) {
       query.value = ''
@@ -69,7 +124,11 @@ async function save() {
       page.value = 1
     }
     dialog.value?.close()
-    notice.value = selected.value ? '审核通过，居民档案已生效' : '登记成功，档案待审核'
+    notice.value = editing.value
+      ? '居民资料已更新'
+      : selected.value
+        ? '审核通过，居民档案已生效'
+        : '登记成功，档案待审核'
     clearTimeout(timer)
     timer = setTimeout(() => (notice.value = ''), 3000)
   } catch (e) {
@@ -117,8 +176,8 @@ const date = (s: string) => new Date(s).toLocaleDateString('sv-SE')
         ><Search :size="17" /><input
           type="search"
           v-model="query"
-          placeholder="搜索姓名、编号或住宅"
-          aria-label="搜索姓名、编号或住宅"
+          placeholder="姓名、编号、网格、住宅或尾号"
+          aria-label="搜索姓名、编号、网格、住宅或尾号"
       /></label>
     </div>
     <div class="scroll">
@@ -128,7 +187,7 @@ const date = (s: string) => new Date(s).toLocaleDateString('sv-SE')
             <th>居民姓名</th>
             <th>居民编号</th>
             <th>关联住宅</th>
-            <th>登记日期</th>
+            <th>本人手机</th>
             <th>档案状态</th>
             <th>操作</th>
           </tr>
@@ -139,12 +198,19 @@ const date = (s: string) => new Date(s).toLocaleDateString('sv-SE')
               <div class="person">
                 <span class="initial" :class="'tone' + (row.id % 4)">{{
                   Array.from(row.name)[0]
-                }}</span><b>{{ row.name }}</b>
+                }}</span>
+                <div>
+                  <b>{{ row.name }}</b><small>{{ sexNames[row.sex] }}</small>
+                </div>
               </div>
             </td>
             <td>{{ code(row.id) }}</td>
-            <td>{{ row.address }}</td>
-            <td>{{ date(row.createdAt) }}</td>
+            <td>
+              {{ row.address }}<br /><span class="sub"
+                >{{ home(row.houseId)?.grid }} {{ row.relationship }}</span
+              >
+            </td>
+            <td>{{ row.mobile || '—' }}</td>
             <td>
               <span class="tag" :class="row.status">{{ filters[row.status] }}</span>
             </td>
@@ -171,59 +237,222 @@ const date = (s: string) => new Date(s).toLocaleDateString('sv-SE')
       </button>
     </footer>
   </section>
-  <dialog ref="dialog" aria-labelledby="dialog-title" @cancel="busy && $event.preventDefault()">
+  <dialog
+    ref="dialog"
+    class="resident-dialog"
+    aria-labelledby="dialog-title"
+    @cancel="busy && $event.preventDefault()"
+  >
     <form @submit.prevent="save">
       <div class="heading">
         <h2 id="dialog-title">
-          {{ !selected ? '登记居民' : selected.status === 'pending' ? '审核档案' : '档案详情' }}
+          {{
+            editing
+              ? '补录居民资料'
+              : !selected
+                ? '登记居民'
+                : selected.status === 'pending'
+                  ? '审核档案'
+                  : '档案详情'
+          }}
         </h2>
         <button type="button" aria-label="关闭" :disabled="busy" @click="dialog?.close()">
           <X :size="20" />
         </button>
       </div>
-      <template v-if="!selected">
-        <p>本地演示，请使用虚构信息。审核通过后档案生效。</p>
-        <label
-          >居民姓名<input
-            v-model.trim="name"
-            placeholder="请输入姓名"
-            maxlength="32"
-            required
-            autofocus
-        /></label>
-        <label
-          >关联住宅<select v-model="houseId" required>
-            <option :value="0" disabled>请选择住宅</option>
-            <option v-for="h in directory.houses" :key="h.id" :value="h.id">{{ h.address }}</option>
-          </select></label
-        >
+      <template v-if="!selected || editing">
+        <p>仅填虚构资料。手机号只保留前三后四位，证件仅填末四位。</p>
+        <section class="fields">
+          <label
+            >居民姓名<input
+              v-model.trim="name"
+              placeholder="请输入姓名"
+              maxlength="32"
+              :disabled="editing"
+              required
+              autofocus
+          /></label>
+          <label
+            >关联住宅<select
+              v-model="houseId"
+              :disabled="editing"
+              @change="draft.headId = null"
+              required
+            >
+              <option :value="0" disabled>请选择住宅</option>
+              <option v-for="h in directory.houses" :key="h.id" :value="h.id">
+                {{ houseLabel(h) }}
+              </option>
+            </select></label
+          >
+          <label
+            >性别<select v-model="draft.sex">
+              <option v-for="(label, k) in sexNames" :key="k" :value="k">{{ label }}</option>
+            </select></label
+          >
+          <label>出生日期<input type="date" v-model="draft.birthDate" min="1900-01-01" /></label>
+          <label
+            >证件类型<select v-model="draft.identityType">
+              <option :value="null">未登记</option>
+              <option v-for="v in identityTypes" :key="v">{{ v }}</option>
+            </select></label
+          >
+          <label
+            >证件末四位<input
+              maxlength="4"
+              v-model.trim="draft.identityTail"
+              placeholder="仅填写末四位"
+          /></label>
+          <label
+            >常住类型<select v-model="draft.registrationType">
+              <option :value="null">未登记</option>
+              <option v-for="v in registrationTypes" :key="v">{{ v }}</option>
+            </select></label
+          >
+          <label
+            >入住日期<input
+              type="date"
+              v-model="draft.movedIn"
+              :min="draft.birthDate || '1900-01-01'"
+          /></label>
+          <label
+            >与户主关系<select v-model="draft.relationship">
+              <option :value="null">未绑定</option>
+              <option v-for="v in relationships" :key="v">{{ v }}</option>
+            </select></label
+          >
+          <label v-if="needsHead"
+            >同住户主<select v-model="draft.headId" required>
+              <option :value="null" disabled>
+                {{ heads.length ? '请选择户主' : '该住宅暂无已入档户主' }}
+              </option>
+              <option v-for="h in heads" :key="h.id" :value="h.id">
+                {{ h.name }} · {{ code(h.id) }}
+              </option>
+            </select></label
+          >
+          <label
+            >本人手机<input
+              type="tel"
+              maxlength="11"
+              v-model.trim="draft.mobile"
+              placeholder="138****0001"
+          /></label>
+          <label>紧急联系人<input maxlength="32" v-model.trim="draft.contactName" /></label>
+          <label
+            >联系人手机<input
+              type="tel"
+              maxlength="11"
+              v-model.trim="draft.contactMobile"
+              placeholder="138****0002"
+          /></label>
+        </section>
       </template>
       <dl v-else>
         <dt>居民姓名</dt>
         <dd>{{ selected.name }}</dd>
         <dt>居民编号</dt>
         <dd>{{ code(selected.id) }}</dd>
+        <dt>性别 / 出生</dt>
+        <dd>{{ sexNames[selected.sex] }} · {{ selected.birthDate || '未登记' }}</dd>
+        <dt>证件</dt>
+        <dd>
+          {{ selected.identityType || '未登记' }}
+          {{ selected.identityTail ? '尾号 ' + selected.identityTail : '' }}
+        </dd>
+        <dt>本人手机</dt>
+        <dd>{{ selected.mobile || '未登记' }}</dd>
+        <dt>紧急联系人</dt>
+        <dd>{{ selected.contactName || '未登记' }} {{ selected.contactMobile }}</dd>
+        <dt>常住类型</dt>
+        <dd>{{ selected.registrationType || '未登记' }}</dd>
+        <dt>所属网格</dt>
+        <dd>
+          {{ home(selected.houseId)?.community }} {{ home(selected.houseId)?.grid || '未登记' }}
+        </dd>
         <dt>关联住宅</dt>
-        <dd>{{ selected.address }}</dd>
+        <dd>{{ home(selected.houseId)?.estate }} {{ selected.address }}</dd>
+        <dt>入住日期</dt>
+        <dd>{{ selected.movedIn || '未登记' }}</dd>
+        <dt>与户主关系</dt>
+        <dd>{{ selected.relationship || '未绑定' }}</dd>
+        <dt v-if="family.length">同户成员</dt>
+        <dd v-if="family.length">
+          {{ family.map((r) => r.name + '（' + r.relationship + '）').join('、') }}
+        </dd>
         <dt>登记日期</dt>
         <dd>{{ date(selected.createdAt) }}</dd>
         <dt>档案状态</dt>
         <dd>{{ filters[selected.status] }}</dd>
+        <dt v-if="selected.approvedAt">审核日期</dt>
+        <dd v-if="selected.approvedAt">{{ date(selected.approvedAt) }}</dd>
       </dl>
       <p class="alert" v-if="error" role="alert">{{ error }}</p>
       <div class="actions">
         <button type="button" :disabled="busy" @click="dialog?.close()">
-          {{ selected?.status === 'approved' ? '关闭' : '取消' }}
+          {{ !editing && selected?.status === 'approved' ? '关闭' : '取消' }}
+        </button>
+        <button v-if="selected && !editing" type="button" :disabled="busy" @click="editing = true">
+          补录资料
         </button>
         <button
-          v-if="selected?.status !== 'approved'"
+          v-if="editing || selected?.status !== 'approved'"
           class="primary"
-          :disabled="busy || (!selected && (!name.trim() || !houseId))"
+          :disabled="
+            busy ||
+            (!selected && (!name.trim() || !houseId)) ||
+            ((!selected || editing) && !!needsHead && !draft.headId)
+          "
         >
-          {{ selected ? '审核通过' : '提交登记' }}
+          {{ editing ? '保存资料' : selected ? '审核通过' : '提交登记' }}
         </button>
       </div>
     </form>
   </dialog>
   <div v-if="notice" role="status" class="notice">{{ notice }}</div>
 </template>
+
+<style scoped>
+.resident-dialog {
+  width: min(620px, 94vw);
+}
+.fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 18px;
+}
+.fields label {
+  margin: 0;
+  min-width: 0;
+}
+.fields input,
+.fields select {
+  padding: 8px 10px;
+  height: 39px;
+}
+.fields :disabled {
+  color: var(--muted);
+  background: #f4f7f9;
+}
+.sub {
+  color: var(--muted);
+  font-size: 12px;
+}
+.resident-dialog dl {
+  row-gap: 11px;
+}
+.resident-dialog .actions {
+  position: sticky;
+  bottom: -16px;
+  background: white;
+  padding: 12px 0;
+}
+@media (max-width: 550px) {
+  .fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .resident-dialog {
+    padding: 16px;
+  }
+}
+</style>

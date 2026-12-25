@@ -19,6 +19,7 @@ import MedicalDialog from './MedicalDialog.vue'
 import './medical.css'
 
 const props = defineProps<{ directory: Directory }>()
+const emit = defineEmits<{ profileSaved: [] }>()
 const tabs = ['门诊工作台', '疫苗接种', '健康档案', '药房管理'] as const
 const tab = ref<(typeof tabs)[number]>('门诊工作台')
 const vaccine = computed(() => tab.value === '疫苗接种')
@@ -148,6 +149,7 @@ async function saved(message: string, residentId: number, bookingId?: number) {
   }
   if (previous === '接诊' || previous === '登记接种') clearFilters()
   await refresh()
+  if (previous === '编辑健康档案') emit('profileSaved')
   if (resumeBooking.value) closeDialog()
   if (bookingId) {
     const row = data.value?.bookings.find((b) => b.id === bookingId)
@@ -213,7 +215,7 @@ async function saved(message: string, residentId: number, bookingId?: number) {
             >
               <span class="med-face" :class="'tone' + (d.id % 4)">{{ d.name[0] }}</span>
               <div>
-                <b>{{ d.name }}</b> <span>{{ d.department }}</span>
+                <b>{{ d.name }}</b> <span>{{ d.department }} {{ d.title }}</span>
                 <p>
                   现场余号 <strong>{{ remaining(data, false, d.id, data.today, '现场') }}</strong>
                 </p>

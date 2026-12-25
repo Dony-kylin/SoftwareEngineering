@@ -51,7 +51,11 @@ export function registerMedical(app: FastifyInstance, db: DatabaseSync) {
   )
   const bookings = `SELECT id,resident_id AS residentId,doctor_id AS doctorId,vaccine_id AS vaccineId,
  day,period,status,finished_at AS finishedAt FROM med_bookings`
-  const profiles = `SELECT resident_id AS residentId,birth_date AS birthDate,history,allergies,chronic,screening FROM med_profiles`
+  // 尚未补录病史时也能读取基础档案中的出生日期，禁忌核验保持“未知”。
+  const profiles = `SELECT r.id AS residentId,r.birth_date AS birthDate,
+   coalesce(p.history,'') AS history,coalesce(p.allergies,'') AS allergies,
+   coalesce(p.chronic,'') AS chronic,coalesce(p.screening,'unknown') AS screening
+   FROM residents r LEFT JOIN med_profiles p ON p.resident_id=r.id WHERE r.status='approved'`
 
   function approved(id: number) {
     check(resident.get(id), '请选择已审核入档的居民', 409)
@@ -74,7 +78,7 @@ export function registerMedical(app: FastifyInstance, db: DatabaseSync) {
   function verifyVaccine(residentId: number, vaccineId: number, day: string) {
     const vaccine = db.prepare('SELECT min_age,max_age FROM med_vaccines WHERE id=?').get(vaccineId)
     check(vaccine, '疫苗不存在', 404)
-    const profile = db.prepare(profiles + ' WHERE resident_id=?').get(residentId)
+    const profile = db.prepare(profiles + ' AND r.id=?').get(residentId)
     const birth = profile?.birthDate
     check(typeof birth === 'string', '请先在健康档案中补充出生日期', 409)
     // 按预约日计算周岁。当年的生日还没到时，年份差需减一。
@@ -137,20 +141,29 @@ export function registerMedical(app: FastifyInstance, db: DatabaseSync) {
       screening === 'unknown' || screening === 'clear' || screening === 'blocked',
       '请核实接种禁忌',
     )
-    db.prepare(
-      `INSERT INTO med_profiles(resident_id,birth_date,history,allergies,chronic,screening)
-   VALUES(?,?,?,?,?,?) ON CONFLICT(resident_id) DO UPDATE SET
-   birth_date=excluded.birth_date, history=excluded.history, allergies=excluded.allergies,
+    return transaction(() => {
+      // 保留旧版医疗表单的出生日期入口，但统一写回居民主表。
+      const changed = db
+        .prepare(
+          `UPDATE residents SET birth_date=?, updated_at=CURRENT_TIMESTAMP
+      WHERE id=? AND (? IS NULL OR moved_in IS NULL OR moved_in>=?)`,
+        )
+        .run(birthDate, id, birthDate, birthDate)
+      check(changed.changes, '出生日期不能晚于入住日期')
+      db.prepare(
+        `INSERT INTO med_profiles(resident_id,history,allergies,chronic,screening)
+   VALUES(?,?,?,?,?) ON CONFLICT(resident_id) DO UPDATE SET
+   history=excluded.history, allergies=excluded.allergies,
    chronic=excluded.chronic, screening=excluded.screening,updated_at=CURRENT_TIMESTAMP`,
-    ).run(
-      id,
-      birthDate,
-      field(history, '既往史', false),
-      field(allergies, '过敏史', false),
-      field(chronic, '慢病标签', false),
-      screening,
-    )
-    return { id }
+      ).run(
+        id,
+        field(history, '既往史', false),
+        field(allergies, '过敏史', false),
+        field(chronic, '慢病标签', false),
+        screening,
+      )
+      return { id }
+    })
   })
 
   app.post(prefix + '/bookings', (req, reply) =>

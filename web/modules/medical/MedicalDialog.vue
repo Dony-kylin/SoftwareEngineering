@@ -277,7 +277,7 @@ async function save() {
             </option>
           </select></label
         >
-        <p>核验结果由演示人员录入。请勿填写真实健康信息。</p>
+        <p>出生日期与居民档案共用。核验结果由演示人员录入，请勿填写真实资料。</p>
       </template>
       <template v-else-if="row">
         <div class="med-ticket">
