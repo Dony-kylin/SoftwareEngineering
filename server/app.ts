@@ -3,6 +3,7 @@ import { openDatabase } from './database.ts'
 import { registerBase } from './modules/base.ts'
 import { registerMedical } from './modules/medical.ts'
 
+/** 创建共享同一数据库连接的服务。监听端口由入口文件负责，测试可直接注入请求。 */
 export function createApp(path: string) {
   const db = openDatabase(path)
   const app = Fastify({ bodyLimit: 16 * 1024 })

@@ -27,6 +27,7 @@ const emit = defineEmits<{
 }>()
 const modal = ref<HTMLDialogElement>()
 onMounted(() => modal.value?.showModal())
+// 父组件用操作类型作为 key。切换操作时会重建弹窗，避免沿用上一次的表单值。
 const action = props.action
 const type = action.type
 const row = 'row' in action ? action.row : undefined
@@ -35,6 +36,7 @@ const vaccine = type === '疫苗预约'
 const residentId = ref(row?.residentId ?? props.selected)
 const resident = computed(() => props.residents.find((r) => r.id === residentId.value))
 const profile = computed(() => props.data.profiles.find((p) => p.residentId === residentId.value))
+// 在副本中编辑，取消时不会改动工作台已加载的档案。
 const edit = ref<Profile>({
   residentId: residentId.value,
   birthDate: null,
@@ -47,6 +49,7 @@ const edit = ref<Profile>({
 const resourceId = ref('resourceId' in action ? action.resourceId : 0)
 const department = ref(props.doctors.find((d) => d.id === resourceId.value)?.department)
 const doctorOptions = computed(() => props.doctors.filter((d) => d.department === department.value))
+// 切换科室后重选医生，防止提交上一科室的医生编号。
 watch(department, () => {
   resourceId.value = doctorOptions.value[0]?.id ?? 0
 })
@@ -54,8 +57,11 @@ const vaccineInfo = computed(() => props.data.vaccines.find((v) => v.id === reso
 const day = ref(props.data.today)
 const period = ref<Period>('现场')
 const options = computed(() => periods(day.value, props.data.today))
+// 当天与未来日期的时段不同，切换日期时同时重置时段。
 watch(day, () => (period.value = options.value[0]))
 const slots = (p: Period) => remaining(props.data, vaccine, resourceId.value, day.value, p)
+
+// 根据本地数据提前提示冲突。提交时服务端仍会重新核对年龄、禁忌、时段和库存。
 const warning = computed(() => {
   if (!booking) return ''
   if (vaccine && (!profile.value?.birthDate || profile.value.screening !== 'clear'))
@@ -96,6 +102,7 @@ const stockItem =
     : undefined
 const busy = ref(false)
 const error = ref('')
+// 空文案表示只读弹窗。病历仅在存在待复核处方时提供提交按钮。
 const button = computed(() => {
   switch (type) {
     case '预约挂号':
@@ -118,6 +125,8 @@ const button = computed(() => {
       return '确认入库'
   }
 })
+
+// 新增处方行时优先选择有库存且本次尚未使用的药品，服务端还会检查手动改选后的重复项。
 function addLine() {
   const next = props.data.drugs.find(
     (d) => d.stock && !consultation.value.drugs.some((line) => line.drugId === d.id),
@@ -125,6 +134,8 @@ function addLine() {
   if (next) consultation.value.drugs.push({ drugId: next.id, quantity: 1, instructions: '' })
   else error.value = '没有其他有库存的药品'
 }
+
+// 弹窗负责提交，父组件负责更新队列。失败时保留表单内容，方便修正后重试。
 async function save() {
   if (!button.value || busy.value || warning.value) return
   busy.value = true

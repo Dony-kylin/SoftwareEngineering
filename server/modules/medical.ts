@@ -2,9 +2,12 @@ import type { FastifyInstance } from 'fastify'
 import type { DatabaseSync } from 'node:sqlite'
 import { capacity, periods, type Period } from '../../shared/medical.ts'
 
+/** 失败时将 HTTP 状态码交给 Fastify，成功时 asserts 让 TypeScript 缩小后续变量的类型范围。 */
 function check(condition: unknown, message: string, statusCode = 400): asserts condition {
   if (!condition) throw Object.assign(new Error(message), { statusCode })
 }
+
+// 网络请求在运行时可能包含任意值，先验证对象形态，再由各接口校验具体字段。
 function body(value: unknown): Record<string, unknown> {
   check(value && typeof value === 'object' && !Array.isArray(value), '需要 JSON 对象')
   return value as Record<string, unknown>
@@ -23,6 +26,8 @@ function field(value: unknown, label: string, required = true, limit = 500) {
   )
   return value.trim()
 }
+
+// Date 可能把 2 月 31 日自动换算到 3 月。转回字符串再比较，才能识别这种无效日期。
 function validDate(value: unknown): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
   const date = new Date(value + 'T00:00:00Z')
@@ -36,9 +41,11 @@ function days() {
   )
 }
 
+/** 注册医疗接口。居民身份和审核状态以基础表为准，医疗记录通过编号关联。 */
 export function registerMedical(app: FastifyInstance, db: DatabaseSync) {
   const prefix = '/api/medical'
   const resident = db.prepare("SELECT id FROM residents WHERE id=? AND status='approved'")
+  // 跨服务检查同一居民的时间冲突，已完成的记录仍占用原时段。
   const active = db.prepare(
     "SELECT id FROM med_bookings WHERE resident_id=? AND day=? AND period=? AND status<>'cancelled'",
   )
@@ -50,6 +57,7 @@ export function registerMedical(app: FastifyInstance, db: DatabaseSync) {
     check(resident.get(id), '请选择已审核入档的居民', 409)
   }
   // 号源、库存、归档和状态在同一写锁中检查并提交。
+  // 回调必须同步执行。若传入异步函数，COMMIT 会早于异步操作完成。
   function transaction<T>(operation: () => T) {
     db.exec('BEGIN IMMEDIATE')
     try {
@@ -61,12 +69,15 @@ export function registerMedical(app: FastifyInstance, db: DatabaseSync) {
       throw error
     }
   }
+
+  /** 预约和到站登记都要读取最新档案，防止两次操作之间核验结果发生变化。 */
   function verifyVaccine(residentId: number, vaccineId: number, day: string) {
     const vaccine = db.prepare('SELECT min_age,max_age FROM med_vaccines WHERE id=?').get(vaccineId)
     check(vaccine, '疫苗不存在', 404)
     const profile = db.prepare(profiles + ' WHERE resident_id=?').get(residentId)
     const birth = profile?.birthDate
     check(typeof birth === 'string', '请先在健康档案中补充出生日期', 409)
+    // 按预约日计算周岁。当年的生日还没到时，年份差需减一。
     const age =
       Number(day.slice(0, 4)) - Number(birth.slice(0, 4)) - Number(day.slice(5) < birth.slice(5))
     check(
@@ -88,6 +99,7 @@ export function registerMedical(app: FastifyInstance, db: DatabaseSync) {
    plan,revisit_date AS revisitDate,pharmacist FROM med_visits ORDER BY booking_id DESC`,
       )
       .all()
+    // 按挂号编号归集处方明细，避免为每份病历单独查库。无处方的病历返回空数组。
     const byVisit = new Map<number, typeof rx>()
     for (const item of rx) {
       const key = Number(item.booking_id)
@@ -111,6 +123,7 @@ export function registerMedical(app: FastifyInstance, db: DatabaseSync) {
     }
   })
 
+  // 此处的 id 是居民编号。首次保存时创建档案，随后更新同一行。
   app.put(prefix + '/profiles/:id', (req) => {
     const id = positive(Number(body(req.params).id))
     approved(id)
@@ -158,6 +171,7 @@ export function registerMedical(app: FastifyInstance, db: DatabaseSync) {
         '预约日期或时段无效，请刷新',
       )
       check(!active.get(residentId, day, period), '该居民在此时段已有预约', 409)
+      // 每位医生或每种疫苗独立计数。两个外键必有一个为 NULL，SQLite 用 IS 匹配空值。
       const used = db
         .prepare(
           `SELECT count(*) AS n FROM med_bookings WHERE day=? AND period=? AND
@@ -178,6 +192,7 @@ export function registerMedical(app: FastifyInstance, db: DatabaseSync) {
           '已有同种疫苗待接种',
           409,
         )
+        // 用一次条件更新完成库存检查和预留。后续写入预约失败时，事务会退回库存。
         check(
           db.prepare('UPDATE med_vaccines SET stock=stock-1 WHERE id=? AND stock>0').run(vaccineId)
             .changes,
@@ -195,6 +210,7 @@ export function registerMedical(app: FastifyInstance, db: DatabaseSync) {
     }),
   )
 
+  /** 取消、接种和接诊共用此检查，已办结的预约不能再次扣减或退还库存。 */
   function pending(id: number) {
     const row = db.prepare(bookings + ' WHERE id=?').get(id)
     check(row, '未找到预约', 404)
@@ -215,6 +231,7 @@ export function registerMedical(app: FastifyInstance, db: DatabaseSync) {
     }),
   )
 
+  // 预约时已经预留一份疫苗，此处只登记完成状态和时间。
   app.post(prefix + '/bookings/:id/vaccinate', (req) =>
     transaction(() => {
       const id = positive(Number(body(req.params).id))
@@ -253,6 +270,7 @@ export function registerMedical(app: FastifyInstance, db: DatabaseSync) {
         field(plan, '处理意见'),
         revisitDate,
       )
+      // 每种药品只能有一行。任一明细失败时，已写入的病历和之前的扣库操作都会回滚。
       const seen = new Set<number>()
       for (const line of drugs) {
         const item = body(line)
@@ -279,6 +297,7 @@ export function registerMedical(app: FastifyInstance, db: DatabaseSync) {
     }),
   )
 
+  // 只允许复核有明细且尚未签名的处方，防止重复提交覆盖已有签名。
   app.post(prefix + '/bookings/:id/review', (req) => {
     const id = positive(Number(body(req.params).id))
     const signer = field(body(req.body).pharmacist, '复核药师', true, 32)
@@ -297,6 +316,7 @@ export function registerMedical(app: FastifyInstance, db: DatabaseSync) {
       const { kind, id, quantity, name, spec } = body(req.body)
       const n = positive(quantity)
       check(n <= 10000, '单次入库最多 10000')
+      // 新药登记依靠药名和规格的联合唯一约束去重。给现有药品或疫苗补货时使用编号。
       if (kind === 'drug' && id === null) {
         const result = db
           .prepare('INSERT OR IGNORE INTO med_drugs(name,spec,stock) VALUES(?,?,?)')

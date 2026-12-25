@@ -8,6 +8,7 @@ import { createApp } from '../server/app.ts'
 import { openDatabase } from '../server/database.ts'
 import type { MedicalData } from '../shared/medical.ts'
 
+// 每个接口测试使用独立内存库。app.inject 直接请求 Fastify 路由，无需启动监听端口。
 async function setup(t: TestContext) {
   const app = createApp(':memory:')
   t.after(() => app.close())
@@ -32,6 +33,7 @@ test('从 V1 升级并重启，保留原档案与医疗库存', () => {
   const dir = mkdtempSync(join(tmpdir(), 'medical-'))
   const path = join(dir, 'upgrade.sqlite')
   try {
+    // 手动构造只执行过 001 的旧库，额外插入一位居民，检验升级过程是否保留用户数据。
     const old = new DatabaseSync(path)
     old.exec(readFileSync(new URL('../server/migrations/001-initial.sql', import.meta.url), 'utf8'))
     old.exec("INSERT INTO residents(name,house_id) VALUES('旧库测试',1); PRAGMA user_version=1")
@@ -53,6 +55,7 @@ test('从 V1 升级并重启，保留原档案与医疗库存', () => {
 
 test('挂号校验、时段冲突、满号、取消释放与未来号限制', async (t) => {
   const { book, send, days } = await setup(t)
+  // 初始数据中的 7 号居民仍处于待审核状态。
   await book({ residentId: 7 }, 409)
   await book({ doctorId: 88 }, 404)
   await book({ period: '晚上' }, 400)
@@ -82,6 +85,7 @@ test('问诊原子归档、重复开药、库存回滚与药师复核', async (t
     drugs: [drug],
   }
   await send(path + '/visit', { ...visit, revisitDate: today }, 400)
+  // 第二行重复或库存不足时，第一行已经执行的扣库也必须撤销。
   await send(path + '/visit', { ...visit, drugs: [drug, drug] }, 400)
   await send(
     path + '/visit',

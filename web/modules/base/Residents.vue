@@ -33,6 +33,7 @@ const filtered = computed(() =>
   ),
 )
 const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length / size)))
+// 修改筛选时回到首页。审核导致列表缩短时，页码也要限制在新的总页数之内。
 watch([filter, query], () => (page.value = 1))
 watch(pages, (n) => (page.value = Math.min(n, page.value)))
 const dialog = ref<HTMLDialogElement>()
@@ -44,6 +45,7 @@ const error = ref('')
 const notice = ref('')
 let timer: ReturnType<typeof setTimeout>
 
+// 同一个弹窗用于三种操作。无记录时登记，待审时允许通过，已入档时只读。
 function show(row?: Resident) {
   selected.value = row
   name.value = ''

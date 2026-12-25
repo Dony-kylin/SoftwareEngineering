@@ -11,6 +11,7 @@ export default defineConfig(({ mode }) => {
       host: '127.0.0.1',
       port: Number(env.WEB_PORT || 5173),
       strictPort: true,
+      // 保留路径末尾的斜杠，避免把前端的 /api.ts 模块也代理到后端。
       proxy: { '/api/': 'http://127.0.0.1:' + (env.API_PORT || 3000) },
     },
   }

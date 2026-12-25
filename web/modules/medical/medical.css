@@ -208,6 +208,7 @@
 .med-dialog.wide {
   width: min(720px, 94vw);
 }
+/* 处方行较多时，操作栏随弹窗滚动保持在可视区域下方。 */
 .med-dialog .actions {
   position: sticky;
   bottom: -16px;
@@ -281,6 +282,7 @@
     white-space: nowrap;
   }
 }
+/* 窄屏将队列表格改为分行布局。调整表头顺序时需同步更新下面的列位置。 */
 @media (max-width: 760px) {
   .med-queue thead {
     display: none;

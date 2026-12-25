@@ -26,6 +26,7 @@ const base = [
   { title: '住宅信息', icon: Building2 },
   { title: '医生名录', icon: ContactRound },
 ]
+// 导航和页面标题共用模块配置，具体业务页面在下方模板中挂载。
 const services = [medical, care, family, canteen]
 const current = ref('居民档案')
 const service = computed(() => services.find((item) => item.title === current.value))
@@ -48,6 +49,8 @@ function navigate(title: string) {
   current.value = title
   open.value = false
 }
+
+// 登记和审核接口都返回完整档案。新增时置顶，审核时原位替换，避免重复显示。
 function updateResident(row: Resident) {
   if (!data.value) return
   const rows = data.value.residents

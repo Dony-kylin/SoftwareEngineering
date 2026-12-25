@@ -30,6 +30,7 @@ const resumeBooking = ref<Action>()
 const search = ref('')
 const filter = ref('全部')
 const doctor = ref(0)
+// 保存当前居民编号，在档案、挂号和接种页面之间沿用选择。0 表示尚未选中。
 const selected = ref(0)
 const residents = computed(() => props.directory.residents.filter((r) => r.status === 'approved'))
 const resident = (id: number) => props.directory.residents.find((r) => r.id === id)
@@ -38,6 +39,8 @@ const resource = (b: Booking) =>
   b.doctorId
     ? props.directory.doctors.find((d) => d.id === b.doctorId)?.name
     : data.value?.vaccines.find((v) => v.id === b.vaccineId)?.name
+
+// 两类预约共用队列。“今日”展示当天所有状态，“待处理”只展示尚未过期的预约。
 const queue = computed(
   () =>
     data.value?.bookings.filter(
@@ -59,6 +62,8 @@ const history = computed(
       (b) => b.residentId === selected.value && b.status !== 'cancelled',
     ) ?? [],
 )
+
+// 按挂号编号建立病历索引，健康档案、复诊提醒和药师复核共用这份映射。
 const visits = computed(() => new Map(data.value?.visits.map((v) => [v.bookingId, v])))
 const visit = (id: number) => visits.value.get(id)
 const reminders = computed(() => {
@@ -76,6 +81,7 @@ const pendingRx = computed(
     data.value?.bookings.filter((b) => visit(b.id)?.drugs.length && !visit(b.id)?.pharmacist) ?? [],
 )
 
+// 手动刷新、轮询和保存后的刷新可能重叠。仅最近发出的请求可以更新数据或错误提示。
 let requestId = 0
 async function refresh() {
   const current = ++requestId
@@ -107,6 +113,8 @@ function switchTab(item: (typeof tabs)[number]) {
   tab.value = item
   notice.value = ''
 }
+
+// 从疫苗预约转去补录档案时，暂存居民和疫苗编号。退出编辑后重新打开预约弹窗。
 function editBeforeBooking(id: number, resourceId: number) {
   selected.value = id
   resumeBooking.value = { type: '疫苗预约', resourceId }
@@ -128,6 +136,8 @@ function archive(id: number) {
   selected.value = id
   tab.value = '健康档案'
 }
+
+// 先刷新医疗数据，再按返回的挂号编号展示新凭证或归档病历，避免读取旧状态。
 async function saved(message: string, residentId: number, bookingId?: number) {
   const previous = action.value?.type
   action.value = undefined
