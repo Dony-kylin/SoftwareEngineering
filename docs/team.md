@@ -19,12 +19,14 @@
 
 社区医疗的功能、接口及分支改动见[社区医疗更新文档](medical.md)。版本 3 起，居民出生日期保存在 `residents.birth_date`，医疗接口和基础接口共用该列。其他医疗资料保存在 `med_` 前缀表。
 
+V5 新增[统一登录与权限管理](access.md)。前端用 `web/api.ts` 发送请求，后端用 `access('care')`、`access('family')` 或 `access('canteen')` 保护各自模块，按当前账号与业务记录关系限定数据范围。未配置策略的接口默认拒绝。新增菜单在 `web/Workspace.vue` 挂载。
+
 前端使用相对路径访问，Vite 会把 `/api/` 转发到 Fastify。ID 均为整数，页面的 R0001 等编号只用于展示。
 
 | 方法与路径 | 输入 | 成功结果 |
 | --- | --- | --- |
 | GET /api/health | 无 | 200，数据库连通时返回 `{"ok":true}` |
-| GET /api/directory | 无 | 200，管理端住宅、医生、全部居民登记，含待审核记录 |
+| GET /api/directory | 无 | 200，管理端 scope 为 full，返回住宅、医生及全部居民。其他角色为 limited，按权限返回部分字段和记录 |
 | POST /api/residents | `{"name":"演示居民","houseId":1}` | 201，新增档案，状态固定为 pending |
 | POST /api/residents/:id/approve | 以居民 ID 替换 :id，无请求体 | 200，状态改为 approved |
 | PATCH /api/residents/:id | 仅传要补录的字段，例如 `{"relationship":"子女","headId":1}` | 200，返回补录后的档案。姓名、住宅和审核状态不变 |
@@ -38,7 +40,7 @@
 
 - 案例第 3–6 页明确先建立住宅，再将居民关联到住宅。当前表为 `houses`、`residents` 和 `doctors`。住宅地址由关联查询给出。
 - 其他业务表用 `resident_id` 引用 `residents.id`，对应案例表单中的 `person_id`。后续新增写入接口还需在服务端检查档案已审核，避免仅靠前端筛选。不要在每个模块重复保存居民姓名、住址和手机号。
-- 基础档案支持登记、审核、管理员补录与同住家庭绑定。新增可选字段见 [ResidentDetails](../shared/community.ts)。同住成员用 headId 关联同一住宅已入档的户主。姓名和证件末四位均不可作为唯一身份依据。登记与补录可提交 `identityNumber` 字符串。完整号码查重，重复返回 409。管理端通过 `hasIdentityNumber` 判断是否已绑定。其他模块统一使用居民编号，禁止复制证件数据。实名认证、角色权限和个性化排班仍待设计。
+- 基础档案支持登记、审核、管理员补录与同住家庭绑定。新增可选字段见 [ResidentDetails](../shared/community.ts)。同住成员用 headId 关联同一住宅已入档的户主。姓名和证件末四位均不可作为唯一身份依据。登记与补录可提交 `identityNumber` 字符串。完整号码查重，重复返回 409。管理端通过 `hasIdentityNumber` 判断是否已绑定。其他模块统一使用居民编号，禁止复制证件数据。实名核验和个性化排班仍待设计。
 - 新表或字段通过新增版本 SQL 并更新 `server/database.ts` 的版本升级逻辑引入。已运行过的 001 脚本不会自动重跑。新版本需验证空库初始化和旧库升级。
 
 ## 提交建议

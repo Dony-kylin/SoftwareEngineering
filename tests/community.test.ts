@@ -3,11 +3,12 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { asAdmin } from './client.ts'
 import { createApp } from '../server/app.ts'
 import type { Directory, Resident } from '../shared/community.ts'
 
 test('健康检查与基础名录', async (t) => {
-  const app = createApp(':memory:')
+  const app = await asAdmin(createApp(':memory:'))
   t.after(() => app.close())
   assert.deepEqual((await app.inject('/api/health')).json(), { ok: true })
   const data = (await app.inject('/api/directory')).json<Directory>()
@@ -18,7 +19,7 @@ test('健康检查与基础名录', async (t) => {
 })
 
 test('拒绝空姓名、超长姓名和无效住宅', async (t) => {
-  const app = createApp(':memory:')
+  const app = await asAdmin(createApp(':memory:'))
   t.after(() => app.close())
   for (const payload of [
     { name: ' ', houseId: 1 },
@@ -32,7 +33,7 @@ test('拒绝空姓名、超长姓名和无效住宅', async (t) => {
 })
 
 test('先登记再审核，业务列表只返回已通过的档案', async (t) => {
-  const app = createApp(':memory:')
+  const app = await asAdmin(createApp(':memory:'))
   t.after(() => app.close())
   const result = await app.inject({
     method: 'POST',
@@ -58,7 +59,7 @@ test('重启保留新档案且不重复写入初始数据', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'community-'))
   const path = join(dir, 'test.sqlite')
   const key = join(dir, 'identity.key')
-  let app = createApp(path, key)
+  let app = await asAdmin(createApp(path, key))
   try {
     const list = async () => (await app.inject('/api/directory')).json<Directory>().residents
     const count = (await list()).length
@@ -69,7 +70,7 @@ test('重启保留新档案且不重复写入初始数据', async () => {
     })
     assert.equal(response.statusCode, 201)
     await app.close()
-    app = createApp(path, key)
+    app = await asAdmin(createApp(path, key))
     const rows = await list()
     assert.equal(rows.length, count + 1)
     assert.equal(rows[0].name, '存储测试')

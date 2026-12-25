@@ -1,9 +1,11 @@
 import type { FastifyInstance } from 'fastify'
 import type { DatabaseSync } from 'node:sqlite'
+import type { Viewer } from '../../shared/access.ts'
 import type { Registration } from '../../shared/community.ts'
 import { residentDetails } from './resident-details.ts'
 import { parseIdentity } from '../../shared/identity.ts'
 import type { identityStore } from '../identity.ts'
+import { access } from '../access.ts'
 
 function publicRow(row: Record<string, unknown>) {
   return { ...row, hasIdentityNumber: Boolean(row.hasIdentityNumber) }
@@ -115,29 +117,67 @@ export function registerBase(
     return { ...details, ciphertext: null, digest: null }
   }
 
-  // 管理端联调视图，包含待审记录。
-  app.get('/api/directory', () => ({
-    houses: db
-      .prepare(
-        `SELECT id,address,community,grid,estate,building,unit,room,floor,
-      area_m2 AS areaM2,use_type AS useType FROM houses ORDER BY id`,
-      )
-      .all(),
-    doctors: db
+  // 非管理端只给出本次业务所需的档案范围，不让前端接收整份名录再过滤。
+  function scopedResidents(user: Viewer): Record<string, unknown>[] {
+    if (user.role === 'resident') {
+      const row = byId.get(user.residentId)
+      return row?.status === 'approved' ? [publicRow(row)] : []
+    }
+    if (user.role === 'doctor')
+      return db
+        .prepare(
+          `SELECT id,name,status,identity_digest IS NOT NULL AS hasIdentityNumber
+       FROM residents WHERE status='approved' ORDER BY id`,
+        )
+        .all()
+        .map(publicRow)
+    if (user.role === 'pharmacy')
+      return db
+        .prepare(
+          `SELECT DISTINCT r.id,r.name,r.status FROM residents r
+       JOIN med_bookings b ON r.id=b.resident_id JOIN med_visits v ON b.id=v.booking_id
+       JOIN med_prescriptions p ON v.booking_id=p.booking_id WHERE v.pharmacist IS NULL`,
+        )
+        .all()
+    return []
+  }
+  app.get('/api/directory', access('signedIn'), (req) => {
+    const user = req.viewer!
+    const doctors = db
       .prepare('SELECT id,name,department,institution,title,specialty FROM doctors ORDER BY id')
-      .all(),
-    residents: db
-      .prepare(query + ' ORDER BY r.id DESC')
       .all()
-      .map(publicRow),
-  }))
+    if (!user.permissions.includes('directory'))
+      return {
+        scope: 'limited',
+        houses: [],
+        doctors: user.permissions.includes('medical') ? doctors : [],
+        residents: scopedResidents(user),
+      }
+    return {
+      scope: 'full',
+      houses: db
+        .prepare(
+          `SELECT id,address,community,grid,estate,building,unit,room,floor,
+      area_m2 AS areaM2,use_type AS useType FROM houses ORDER BY id`,
+        )
+        .all(),
+      doctors,
+      residents: db
+        .prepare(query + ' ORDER BY r.id DESC')
+        .all()
+        .map(publicRow),
+    }
+  })
 
   // 供业务模块选择已生效档案。
-  app.get('/api/residents', () =>
-    db.prepare(summary + join + " WHERE r.status = 'approved' ORDER BY r.id DESC").all(),
-  )
+  app.get('/api/residents', access('signedIn'), (req) => {
+    const user = req.viewer!
+    if (user.permissions.includes('directory'))
+      return db.prepare(summary + join + " WHERE r.status = 'approved' ORDER BY r.id DESC").all()
+    return scopedResidents(user).map(({ id, name, status }) => ({ id, name, status }))
+  })
 
-  app.post<{ Body: Registration }>('/api/residents', (request, reply) => {
+  app.post<{ Body: Registration }>('/api/residents', access('directory'), (request, reply) => {
     const { name, houseId } = request.body ?? {}
     if (typeof name !== 'string' || !name.trim() || name.trim().length > 32) {
       return reply.code(400).send({ message: '姓名需为 1 至 32 个字符' })
@@ -152,26 +192,34 @@ export function registerBase(
   })
 
   // 管理员补录不改变原来的审核状态、姓名、住宅和业务关联。
-  app.patch<{ Params: { id: string } }>('/api/residents/:id', (request, reply) => {
-    const id = Number(request.params.id)
-    const row = Number.isSafeInteger(id) && byId.get(id)
-    if (!row) return reply.code(404).send({ message: '未找到该居民' })
-    const input = request.body
-    if (!input || typeof input !== 'object' || Array.isArray(input))
-      return reply.code(400).send({ message: '请提交补充资料' })
-    const details = prepareDetails({ ...input }, Number(row.houseId), row)
-    write(() => update.run({ id, ...details }))
-    return publicRow(byId.get(id)!)
-  })
+  app.patch<{ Params: { id: string } }>(
+    '/api/residents/:id',
+    access('directory'),
+    (request, reply) => {
+      const id = Number(request.params.id)
+      const row = Number.isSafeInteger(id) && byId.get(id)
+      if (!row) return reply.code(404).send({ message: '未找到该居民' })
+      const input = request.body
+      if (!input || typeof input !== 'object' || Array.isArray(input))
+        return reply.code(400).send({ message: '请提交补充资料' })
+      const details = prepareDetails({ ...input }, Number(row.houseId), row)
+      write(() => update.run({ id, ...details }))
+      return publicRow(byId.get(id)!)
+    },
+  )
 
-  app.post<{ Params: { id: string } }>('/api/residents/:id/approve', (request, reply) => {
-    const id = Number(request.params.id)
-    if (!Number.isSafeInteger(id) || id < 1 || !byId.get(id)) {
-      return reply.code(404).send({ message: '未找到该居民' })
-    }
-    if (approve.run(id).changes === 0) {
-      return reply.code(409).send({ message: '该档案已经审核，请刷新列表' })
-    }
-    return publicRow(byId.get(id)!)
-  })
+  app.post<{ Params: { id: string } }>(
+    '/api/residents/:id/approve',
+    access('directory'),
+    (request, reply) => {
+      const id = Number(request.params.id)
+      if (!Number.isSafeInteger(id) || id < 1 || !byId.get(id)) {
+        return reply.code(404).send({ message: '未找到该居民' })
+      }
+      if (approve.run(id).changes === 0) {
+        return reply.code(409).send({ message: '该档案已经审核，请刷新列表' })
+      }
+      return publicRow(byId.get(id)!)
+    },
+  )
 }

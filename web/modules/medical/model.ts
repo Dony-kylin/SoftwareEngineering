@@ -19,13 +19,9 @@ export function remaining(
 ) {
   return (
     capacity -
-    data.bookings.filter(
-      (b) =>
-        b.status !== 'cancelled' &&
-        b.day === day &&
-        b.period === period &&
-        (vaccine ? b.vaccineId : b.doctorId) === id,
-    ).length
+    (data.usage.find(
+      (b) => b.day === day && b.period === period && (vaccine ? b.vaccineId : b.doctorId) === id,
+    )?.used ?? 0)
   )
 }
 

@@ -4,12 +4,13 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { asAdmin } from './client.ts'
 import { createApp } from '../server/app.ts'
 import type { Resident } from '../shared/community.ts'
 
 // 使用虚构地址码，校验位为 X。只用于结构校验及接口测试。
 const identityNumber = '99000019870103068X'
-function register(app: ReturnType<typeof createApp>, fields: object) {
+function register(app: Awaited<ReturnType<typeof asAdmin>>, fields: object) {
   return app.inject({
     method: 'POST',
     url: '/api/residents',
@@ -18,7 +19,7 @@ function register(app: ReturnType<typeof createApp>, fields: object) {
 }
 
 test('拒绝错误号码和身份信息冲突，不回显提交的号码', async (t) => {
-  const app = createApp(':memory:')
+  const app = await asAdmin(createApp(':memory:'))
   t.after(() => app.close())
   for (const fields of [
     { identityNumber: null },
@@ -38,7 +39,7 @@ test('拒绝错误号码和身份信息冲突，不回显提交的号码', async
 })
 
 test('登记、审核、名录、业务查询均隐藏完整证件，医疗端不能清空或改写生日', async (t) => {
-  const app = createApp(':memory:')
+  const app = await asAdmin(createApp(':memory:'))
   t.after(() => app.close())
   const result = await register(app, {
     identityNumber: identityNumber.toLowerCase(),
@@ -103,7 +104,7 @@ test('V3 尾号保留，补录后加密并查重，重启时检验原密钥', as
   } finally {
     db.close()
   }
-  const app = createApp(path, key)
+  const app = await asAdmin(createApp(path, key))
   try {
     const old = (await app.inject('/api/directory')).json().residents[0]
     assert.equal(old.identityTail, '1234')
@@ -121,7 +122,7 @@ test('V3 尾号保留，补录后加密并查重，重启时检验原密钥', as
   assert.equal(readFileSync(path).includes(identityNumber), false)
   const upgraded = new DatabaseSync(path)
   try {
-    assert.equal(upgraded.prepare('PRAGMA user_version').get()?.user_version, 4)
+    assert.equal(upgraded.prepare('PRAGMA user_version').get()?.user_version, 5)
     assert.deepEqual(upgraded.prepare('PRAGMA foreign_key_check').all(), [])
     const record = upgraded
       .prepare(
@@ -137,7 +138,7 @@ test('V3 尾号保留，补录后加密并查重，重启时检验原密钥', as
   } finally {
     upgraded.close()
   }
-  const restarted = createApp(path, key)
+  const restarted = await asAdmin(createApp(path, key))
   try {
     const duplicate = await register(restarted, { identityNumber: identityNumber.toLowerCase() })
     assert.equal(duplicate.statusCode, 409)

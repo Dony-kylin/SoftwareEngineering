@@ -12,16 +12,22 @@ import {
   Search,
   PackagePlus,
 } from '@lucide/vue'
-import type { Directory } from '../../../shared/community.ts'
+import type { Viewer } from '../../../shared/access.ts'
+import type { ScopedDirectory } from '../../../shared/community.ts'
 import { type Booking, type MedicalData, ticket, screeningNames } from '../../../shared/medical.ts'
 import { loadMedical, remaining, status, type Action } from './model.ts'
 import MedicalDialog from './MedicalDialog.vue'
 import './medical.css'
 
-const props = defineProps<{ directory: Directory }>()
+const props = defineProps<{ directory: ScopedDirectory; viewer: Viewer }>()
+const canBook = props.viewer.permissions.includes('booking')
+const clinical = props.viewer.permissions.includes('clinical')
+const pharmacy = props.viewer.permissions.includes('pharmacy')
 const emit = defineEmits<{ profileSaved: [] }>()
-const tabs = ['门诊工作台', '疫苗接种', '健康档案', '药房管理'] as const
-const tab = ref<(typeof tabs)[number]>('门诊工作台')
+const tabs = (['门诊工作台', '疫苗接种', '健康档案', '药房管理'] as const).filter((t) =>
+  t === '药房管理' ? pharmacy : canBook || clinical,
+)
+const tab = ref<(typeof tabs)[number]>(tabs[0])
 const vaccine = computed(() => tab.value === '疫苗接种')
 const data = ref<MedicalData>()
 const error = ref('')
@@ -162,7 +168,7 @@ async function saved(message: string, residentId: number, bookingId?: number) {
   <div class="med">
     <div class="heading">
       <h1>社区医疗</h1>
-      <div class="med-buttons" v-if="data">
+      <div class="med-buttons" v-if="data && canBook">
         <button
           class="secondary"
           :disabled="!residents.length"
@@ -197,14 +203,16 @@ async function saved(message: string, residentId: number, bookingId?: number) {
       <div class="med-feedback" v-if="notice" role="status">
         {{ notice }} <button @click="notice = ''">知道了</button>
       </div>
-      <p v-if="!residents.length" class="alert">请先在居民档案中审核居民。</p>
+      <p v-if="!residents.length && (clinical || canBook)" class="alert">
+        请先在居民档案中审核居民。
+      </p>
 
       <template v-if="tab === '门诊工作台' || vaccine">
-        <div class="med-line">
+        <div class="med-line" v-if="canBook">
           <h2>{{ vaccine ? '接种号源' : '今日出诊' }}</h2>
           <span><CalendarDays :size="15" />{{ data.today }}</span>
         </div>
-        <div class="med-cards" :class="{ two: vaccine }">
+        <div v-if="canBook" class="med-cards" :class="{ two: vaccine }">
           <template v-if="!vaccine">
             <button
               v-for="d in directory.doctors"
@@ -305,7 +313,7 @@ async function saved(message: string, residentId: number, bookingId?: number) {
                   <td>
                     <div class="med-buttons">
                       <button
-                        v-if="b.status === 'booked' && b.day === data.today"
+                        v-if="clinical && b.status === 'booked' && b.day === data.today"
                         @click="open({ type: vaccine ? '登记接种' : '接诊', row: b })"
                       >
                         {{ vaccine ? '登记接种' : '接诊' }}
@@ -314,7 +322,7 @@ async function saved(message: string, residentId: number, bookingId?: number) {
                         {{ b.status === 'done' && !vaccine ? '查看病历' : '查看凭证' }}
                       </button>
                       <button
-                        v-if="b.status === 'booked'"
+                        v-if="canBook && b.status === 'booked'"
                         class="muted"
                         @click="open({ type: '取消预约', row: b })"
                       >
@@ -337,7 +345,9 @@ async function saved(message: string, residentId: number, bookingId?: number) {
             <button v-if="search || doctor || filter !== '全部'" @click="clearFilters">
               清空筛选
             </button>
-            <span v-else>选择上方{{ vaccine ? '疫苗' : '医生' }}，为已入档居民预约。</span>
+            <span v-else-if="canBook"
+              >选择上方{{ vaccine ? '疫苗' : '医生' }}，为已入档居民预约。</span
+            >
           </div>
         </section>
       </template>
@@ -350,7 +360,7 @@ async function saved(message: string, residentId: number, bookingId?: number) {
                 {{ r.name }} · R{{ String(r.id).padStart(4, '0') }}
               </option>
             </select>
-            <button class="secondary" @click="open({ type: '编辑健康档案' })">
+            <button v-if="clinical" class="secondary" @click="open({ type: '编辑健康档案' })">
               <ClipboardPlus :size="16" />编辑健康档案
             </button>
           </div>
@@ -387,7 +397,9 @@ async function saved(message: string, residentId: number, bookingId?: number) {
           </h2>
           <p v-if="!pendingRx.length">当前没有需要复核的处方。</p>
           <button class="med-record" v-for="b in pendingRx" :key="b.id" @click="details(b)">
-            <span>{{ ticket(b) }}</span><b>{{ resident(b.residentId)?.name }}</b
+            <span>{{ ticket(b) }}</span><b>{{
+              resident(b.residentId)?.name ?? '居民 R' + b.residentId
+            }}</b
             ><span>{{ resource(b) }} 医生 · {{ b.day }}</span
             >查看处方<ChevronRight :size="17" />
           </button>
@@ -441,6 +453,7 @@ async function saved(message: string, residentId: number, bookingId?: number) {
     <MedicalDialog
       v-if="action && data"
       :action="action"
+      :viewer="viewer"
       :data="data"
       :doctors="directory.doctors"
       :residents="residents"

@@ -95,11 +95,14 @@ export interface MedicalData {
   today: string
   /** 从今天开始、按时间顺序排列的七个可预约日期。 */
   days: string[]
+  usage: (Omit<BookingInput, 'residentId'> & { used: number })[]
   profiles: Profile[]
-  drugs: Drug[]
+  /** 居民只收到本人处方引用的药名和规格。 */
+  drugs: (Omit<Drug, 'stock'> & { stock?: number })[]
   vaccines: Vaccine[]
   bookings: Booking[]
-  visits: Visit[]
+  /** 药房仅收到处方和复核状态，临床字段不返回。 */
+  visits: (Pick<Visit, 'bookingId' | 'pharmacist' | 'drugs'> & Partial<Consultation>)[]
 }
 
 /** 每位医生或每种疫苗在单个日期、单个时段内的号源上限。 */

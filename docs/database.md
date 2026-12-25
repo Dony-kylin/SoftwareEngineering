@@ -1,6 +1,6 @@
 # 智慧社区数据库设计与变更记录
 
-**当前数据库版本为 4，最后核对日期为 2026-12-25。** 本文记录已实现的结构。讨论中的设计放在「待定设计」，完成迁移和验证后再写入数据字典与变更记录。
+**当前数据库版本为 5，最后核对日期为 2026-12-25。** 本文记录已实现的结构。讨论中的设计放在「待定设计」，完成迁移和验证后再写入数据字典与变更记录。
 
 ## 版本记录
 
@@ -8,6 +8,7 @@
 
 | 版本 | 日期 | 变更内容与原因 | 对已有数据的影响 | 迁移脚本 |
 | --- | --- | --- | --- | --- |
+| 4 → 5 | 2026-12-25 | 统一登录、账户管理、角色授权和会话，共新增 6 张表 | 旧档案和医疗记录不变，首次启动创建管理员，居民档案不会自动生成账号 | [005-access.sql](../server/migrations/005-access.sql) |
 | 3 → 4 | 2026-12-25 | 居民可录入完整身份证号，增加加密存储、查重索引和绑定保护 | 既有证件尾号保留，不推算完整号码。居民主键和医疗外键保持不变 | [004-identity.sql](../server/migrations/004-identity.sql) |
 | 2 → 3 | 2026-12-25 | 扩展居民、家庭、住宅、网格与医生档案。居民和医疗共用出生日期 | 保留主键、住址、审核状态、预约和病历，迁移原有生日。仅为匹配初始样例的记录补充虚构资料 | [003-community.sql](../server/migrations/003-community.sql) |
 | 1 → 2 | 2026-12-25 | [社区医疗](medical.md) 新增 6 张表，支持档案、门诊、处方、疫苗与库存 | 既有居民、住宅、医生及审核状态不变。新增 3 种虚构药品与 2 种虚构疫苗 | [002-medical.sql](../server/migrations/002-medical.sql) |
@@ -17,7 +18,7 @@
 
 项目使用 SQLite，默认文件为 `data/community.sqlite`，可用 `DB_PATH` 修改。每名成员维护自己的本地数据。Git 共享迁移脚本和本文档。
 
-[数据库初始化代码](../server/database.ts) 开启外键检查，在事务中读取 `PRAGMA user_version` 并按 `migrations` 数组顺序执行剩余脚本。空库依次执行 001 至 004，旧库从下一版本开始执行，例如版本 3 只执行 004。版本 4 跳过升级。遇到未知版本拒绝启动。新增脚本还需追加到数组末尾。
+[数据库初始化代码](../server/database.ts) 开启外键检查，在事务中读取 `PRAGMA user_version` 并按 `migrations` 数组顺序执行剩余脚本。空库依次执行 001 至 005，旧库从下一版本开始执行，例如版本 4 只执行 005。版本 5 跳过升级。遇到未知版本拒绝启动。新增脚本还需追加到数组末尾。
 
 脚本失败时，未提交的事务会随连接关闭而回滚。升级前先停服并备份，旧分支使用单独的 DB_PATH。不要手工降低版本号。若多个分支使用同一迁移编号，合并前比对脚本和实际表结构，协调编号和各自的升级路径。
 
@@ -34,6 +35,13 @@
 
 ```mermaid
 erDiagram
+    users ||--|| user_roles : "账号角色"
+    roles ||--o{ user_roles : "分配"
+    roles ||--o{ role_permissions : "包含"
+    permissions ||--o{ role_permissions : "授予"
+    users ||--o{ sessions : "登录"
+    residents |o--o| users : "居民账号"
+    doctors |o--o| users : "出诊账号"
     houses ||--o{ residents : "容纳"
     residents |o--o{ residents : "同住户主与家庭成员"
     residents ||--o| med_profiles : "补充医疗资料"
@@ -115,7 +123,7 @@ erDiagram
 
 [基础数据接口](../server/modules/base.ts) 将新登记的居民设为 `pending`（待审核），审核通过后改为 `approved`（已入档）。数据库约束限定状态取值，接口负责阻止重复审核。
 
-管理端通过 `GET /api/directory` 查询全部登记，`PATCH /api/residents/:id` 用于管理员补录，保留原姓名、住宅和审核状态。业务选人接口 `GET /api/residents` 仅返回已入档摘要，省略联系人、证件及手机号。管理端尚无登录隔离，所有界面仅限本机虚构数据演示。字段类型见[共享类型定义](../shared/community.ts)。
+管理端通过 `GET /api/directory` 查询全部登记，`PATCH /api/residents/:id` 用于管理员补录，保留原姓名、住宅和审核状态。业务选人接口 `GET /api/residents` 仅返回已入档摘要，省略联系人、证件及手机号。完整名录仅向系统管理员和社区管理员返回，其他账号的返回范围见[账号与权限](access.md)。字段类型见[共享类型定义](../shared/community.ts)。
 
 #### 身份证录入与补录
 
@@ -135,7 +143,20 @@ erDiagram
 | `title` | TEXT | 医师职称 | 可空 |
 | `specialty` | TEXT | 专业方向 | 可空 |
 
-### 医疗表（版本 4）
+### 账号与权限表（版本 5）
+
+| 表 | 字段、类型与规则 |
+| --- | --- |
+| `users` | `id` INTEGER 主键。文本列 `username` 忽略大小写唯一，`display_name` 为显示姓名，`password_hash` 保存盐和 scrypt 结果，`status` 为 pending、active 或 disabled，`created_at` 默认当前 UTC 时间。可空整数外键 `resident_id` 和 `doctor_id` 分别引用居民和医生主键，两列分别唯一且不能同时非空 |
+| `roles` | `code` TEXT 主键，`name` TEXT 唯一，预置 8 种角色 |
+| `permissions` | `code` TEXT 主键，`name` TEXT 唯一，预置 9 项权限 |
+| `user_roles` | `user_id` INTEGER 主键，引用账号并随账号删除。`role_code` TEXT 引用角色。一个账号只分配一个角色 |
+| `role_permissions` | `role_code` 和 `permission_code` 均为 TEXT，分别引用角色和权限，组成联合主键 |
+| `sessions` | `token_hash` TEXT 主键，保存随机会话令牌的 SHA-256 摘要。`user_id` INTEGER 引用账号，建索引并随账号删除。`expires_at` INTEGER 为到期时间，单位为 Unix 秒 |
+
+[账号服务](../server/access.ts) 在事务内创建账号与角色关系。居民自助申请默认为待审核，启用须绑定已入档居民。社区医生须绑定医生名录。停用保留档案绑定，调整账号时撤销原有会话。首次初始化只在账号表为空时允许，不预置密码。旧档案继续通过原主键关联，不能将账号编号用作居民编号。
+
+### 医疗表（版本 5）
 
 下表中 `I` 代表 INTEGER，`T` 代表 TEXT。除标注可空的字段外，其余字段均非空。日期按北京时间的 YYYY-MM-DD 记录，时间戳为 SQLite 的 UTC 时间。
 
@@ -163,6 +184,9 @@ erDiagram
 ```sql
 PRAGMA user_version;
 PRAGMA foreign_key_check;
+SELECT COUNT(*) AS account_count FROM users;
+SELECT COUNT(*) AS role_count FROM roles;
+SELECT COUNT(*) AS permission_count FROM permissions;
 SELECT COUNT(*) AS house_count FROM houses;
 SELECT COUNT(*) AS doctor_count FROM doctors;
 SELECT status, COUNT(*) AS resident_count FROM residents GROUP BY status;
@@ -173,7 +197,7 @@ SELECT COUNT(*) AS bookings FROM med_bookings;
 SELECT COUNT(*) AS visits FROM med_visits;
 ```
 
-当前预期版本为 4，新库的 `bound_identities` 为 0。[身份证测试](../tests/identity.test.ts)覆盖版本 3 升级、补录、加密查重和密钥检查。外键检查应返回零行。[基础库升级测试](../tests/community-v3.test.ts)验证版本 2 迁移、家庭关联、资料遮蔽与医疗联动。[医疗测试](../tests/medical.test.ts)验证版本 1 起步的升级过程、重启库存与业务约束。
+当前预期版本为 5。首次创建管理员前账户数为 0，角色数为 8，权限数为 9，新库的 `bound_identities` 为 0。[权限测试](../tests/access.test.ts)验证注册审核、会话撤销、角色与数据范围。[身份证测试](../tests/identity.test.ts)覆盖版本 3 升级、补录、加密查重和密钥检查。外键检查应返回零行。[基础库升级测试](../tests/community-v3.test.ts)验证版本 2 迁移、家庭关联、资料遮蔽与医疗联动。[医疗测试](../tests/medical.test.ts)验证版本 1 起步的升级过程、重启库存与业务约束。
 
 ## 待定设计
 

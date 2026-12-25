@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1180" height="640" viewBox="0 0 1180 640" role="img" aria-labelledby="title desc">
   <title id="title">智慧社区 · 社区医疗子系统结构图</title>
-  <desc id="desc">统一入口下设门诊工作台、疫苗接种、健康档案、药房管理。医疗接口读取居民和医生，仅未绑定身份证时可修改出生日期，读写六张医疗表。</desc>
+  <desc id="desc">统一入口下设门诊工作台、疫苗接种、健康档案、药房管理。医疗接口按登录角色和档案归属读取居民和医生，仅未绑定身份证时可修改出生日期，读写六张医疗表。</desc>
   <style>
     text{font:17px "Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#304e61}
     .head{font-size:22px;font-weight:700;fill:#153b4d}
@@ -59,7 +59,7 @@
   <rect x="180" y="421" width="820" height="72" rx="12" fill="#214961"/>
   <g text-anchor="middle">
     <text class="head light" x="590" y="450">Fastify 医疗接口　/api/medical</text>
-    <text class="light" x="590" y="477">居民审核状态核对　·　号源与库存校验　·　事务与状态管理</text>
+    <text class="light" x="590" y="477">角色与数据范围核对　·　入档状态检查　·　号源与库存事务</text>
     <rect x="32" y="538" width="536" height="80" rx="12" fill="#deeef8"/>
     <text class="head" x="300" y="570">共享数据 · 居民和医生</text>
     <text x="300" y="597">绑定身份证后生日只读　/　医生名录只读</text>

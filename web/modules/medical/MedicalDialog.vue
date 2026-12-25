@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { X, Trash2, Plus } from '@lucide/vue'
-import type { Resident, Doctor } from '../../../shared/community.ts'
+import type { Viewer } from '../../../shared/access.ts'
+import type { ServiceResident, Doctor } from '../../../shared/community.ts'
 import {
   periods,
   screeningNames,
@@ -14,10 +15,11 @@ import {
 import { type Action, submit, remaining, status } from './model.ts'
 
 const props = defineProps<{
+  viewer: Viewer
   action: Action
   data: MedicalData
   doctors: Doctor[]
-  residents: Resident[]
+  residents: ServiceResident[]
   selected: number
 }>()
 const emit = defineEmits<{
@@ -65,7 +67,9 @@ const slots = (p: Period) => remaining(props.data, vaccine, resourceId.value, da
 const warning = computed(() => {
   if (!booking) return ''
   if (vaccine && (!profile.value?.birthDate || profile.value.screening !== 'clear'))
-    return '请先填写出生日期，并核对接种禁忌。'
+    return props.viewer.role === 'resident'
+      ? '请联系社区医生补充出生日期并核对接种禁忌。'
+      : '请先填写出生日期，并核对接种禁忌。'
   if (vaccine && !vaccineInfo.value?.stock) return '该疫苗库存不足。'
   if (slots(period.value) <= 0) return '该时段已约满，请选择其他时段。'
   if (
@@ -91,7 +95,7 @@ const consultation = ref<Consultation>({
 const record = computed(() => props.data.visits.find((v) => v.bookingId === row?.id))
 const doctor = props.doctors.find((d) => d.id === row?.doctorId)
 const product = props.data.vaccines.find((v) => v.id === row?.vaccineId)
-const signer = ref('')
+const canReview = props.viewer.permissions.includes('pharmacy')
 const drug = (id: number) => props.data.drugs.find((d) => d.id === id)
 const stock = ref({ quantity: 1, name: '', spec: '' })
 const stockItem =
@@ -112,7 +116,7 @@ const button = computed(() => {
     case '接种凭证':
       return ''
     case '门诊病历':
-      return record.value?.drugs.length && !record.value.pharmacist ? '确认复核' : ''
+      return canReview && record.value?.drugs.length && !record.value.pharmacist ? '确认复核' : ''
     case '接诊':
       return '完成问诊并归档'
     case '登记接种':
@@ -166,7 +170,7 @@ async function save() {
       })
       emit('saved', '门诊病历已归档。', id, row!.id)
     } else if (type === '门诊病历') {
-      await submit(path + 'review', { pharmacist: signer.value })
+      await submit(path + 'review', {})
       emit('saved', '处方已复核。', id)
     } else if (type === '取消预约' || type === '登记接种') {
       await submit(path + (type === '取消预约' ? 'cancel' : 'vaccinate'), {})
@@ -196,7 +200,9 @@ async function save() {
   >
     <form @submit.prevent="save">
       <div class="heading">
-        <h2 id="medical-title">{{ type }}</h2>
+        <h2 id="medical-title">
+          {{ viewer.role === 'pharmacy' && type === '门诊病历' ? '处方复核' : type }}
+        </h2>
         <button type="button" aria-label="关闭" :disabled="busy" @click="emit('close')">
           <X :size="19" />
         </button>
@@ -236,7 +242,11 @@ async function save() {
           <div class="med-note">
             出生日期 {{ profile?.birthDate || '未填写' }} ·
             {{ screeningNames[profile?.screening ?? 'unknown'] }}
-            <button type="button" @click="emit('edit', residentId, resourceId)">
+            <button
+              v-if="viewer.permissions.includes('clinical')"
+              type="button"
+              @click="emit('edit', residentId, resourceId)"
+            >
               编辑健康档案
             </button>
           </div>
@@ -263,7 +273,7 @@ async function save() {
         <p v-if="warning" role="alert" class="alert">{{ warning }}</p>
       </template>
       <template v-else-if="type === '编辑健康档案'">
-        <b>{{ resident?.name }} · {{ resident?.address }}</b>
+        <b>{{ resident?.name }} · R{{ residentId }}</b>
         <label
           >出生日期<input
             v-model="edit.birthDate"
@@ -368,7 +378,7 @@ async function save() {
           <p>归档时扣减库存，处方进入药师复核队列。</p>
         </template>
         <template v-else-if="record">
-          <dl class="med-info">
+          <dl class="med-info" v-if="viewer.role !== 'pharmacy'">
             <dt>主诉</dt>
             <dd>{{ record.complaint }}</dd>
             <dt>现病史</dt>
@@ -387,13 +397,8 @@ async function save() {
               {{ line.quantity }}　{{ line.instructions }}
             </p>
             <p v-if="record.pharmacist">复核药师　{{ record.pharmacist }}</p>
-            <label v-else
-              >复核药师<input
-                v-model="signer"
-                required
-                maxlength="32"
-                placeholder="复核后填写模拟签名"
-            /></label>
+            <p v-else-if="canReview">复核后将以当前账号签名 · {{ viewer.displayName }}</p>
+            <p v-else>处方待复核</p>
           </template>
           <p v-else>本次未开具处方。</p>
         </template>

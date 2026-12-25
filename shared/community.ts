@@ -84,6 +84,7 @@ export function houseLabel(h: House) {
 
 /** 管理端一次加载的基础名录，供各页面共用。 */
 export interface Directory {
+  scope: 'full'
   /** 登记表单可选的住宅列表。 */
   houses: House[]
   /** 医生名录与社区医疗共用的医生列表。 */
@@ -91,3 +92,16 @@ export interface Directory {
   /** 同时包含待审核和已入档居民，办理业务时只允许选择 approved 记录。 */
   residents: Resident[]
 }
+
+/** 医疗工作台只依赖选人必需字段，药房不会收到生日和证件信息。 */
+export type ServiceResident = Pick<Resident, 'id' | 'name' | 'status'> & {
+  hasIdentityNumber?: boolean
+}
+export type ScopedDirectory =
+  | Directory
+  | {
+      scope: 'limited'
+      houses: House[]
+      doctors: Doctor[]
+      residents: ServiceResident[]
+    }

@@ -4,13 +4,14 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { asAdmin } from './client.ts'
 import { createApp } from '../server/app.ts'
 import { openDatabase } from '../server/database.ts'
 import type { MedicalData } from '../shared/medical.ts'
 
 // 每个接口测试使用独立内存库。app.inject 直接请求 Fastify 路由，无需启动监听端口。
 async function setup(t: TestContext) {
-  const app = createApp(':memory:')
+  const app = await asAdmin(createApp(':memory:'))
   t.after(() => app.close())
   const data = async () => (await app.inject('/api/medical')).json<MedicalData>()
   const send = async (path: string, payload: object = {}, expected = 200) => {
@@ -39,7 +40,7 @@ test('从 V1 升级并重启，保留原档案与医疗库存', () => {
     old.exec("INSERT INTO residents(name,house_id) VALUES('旧库测试',1); PRAGMA user_version=1")
     old.close()
     const db = openDatabase(path)
-    assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 4)
+    assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 5)
     assert.equal(db.prepare('SELECT count(*) AS n FROM residents').get()?.n, 11)
     assert.equal(db.prepare('SELECT name FROM residents WHERE id=11').get()?.name, '旧库测试')
     db.exec('UPDATE med_drugs SET stock=17 WHERE id=1')
@@ -101,7 +102,7 @@ test('问诊原子归档、重复开药、库存回滚与药师复核', async (t
   await send(path + '/review', { pharmacist: '药师乙' }, 409)
   const state = await data()
   assert.equal(state.drugs[0].stock, 38)
-  assert.equal(state.visits[0].pharmacist, '药师甲')
+  assert.equal(state.visits[0].pharmacist, '测试管理员')
   assert.deepEqual(state.visits[0].drugs, [drug])
   assert.equal(state.bookings[0].status, 'done')
 })

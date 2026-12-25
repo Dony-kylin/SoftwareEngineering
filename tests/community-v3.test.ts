@@ -5,12 +5,13 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openDatabase } from '../server/database.ts'
+import { asAdmin } from './client.ts'
 import { createApp } from '../server/app.ts'
 import type { Directory, Resident } from '../shared/community.ts'
 import type { MedicalData } from '../shared/medical.ts'
 
-function setup(t: TestContext) {
-  const app = createApp(':memory:')
+async function setup(t: TestContext) {
+  const app = await asAdmin(createApp(':memory:'))
   t.after(() => app.close())
   const directory = async () => (await app.inject('/api/directory')).json<Directory>()
   const register = (fields: object) =>
@@ -40,7 +41,7 @@ test('从 V2 迁移原生日、病史及挂号，自建住户留空待补录', (
     for (let i = 0; i < 2; i++) {
       const db = openDatabase(path)
       try {
-        assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 4)
+        assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 5)
         assert.equal(
           db.prepare('SELECT birth_date FROM residents WHERE id=1').get()?.birth_date,
           '1950-02-03',
@@ -70,7 +71,7 @@ test('从 V2 迁移原生日、病史及挂号，自建住户留空待补录', (
 })
 
 test('网格、住宅、医生及户主关系按编号关联，跨住宅或自指绑定失败', async (t) => {
-  const { directory, register, patch } = setup(t)
+  const { directory, register, patch } = await setup(t)
   const { houses, doctors, residents } = await directory()
   assert.equal(houses[1].room, '302')
   assert.ok(houses[1].grid && houses[1].areaM2 && doctors[0].institution && doctors[0].title)
@@ -82,7 +83,7 @@ test('网格、住宅、医生及户主关系按编号关联，跨住宅或自�
 })
 
 test('联系方式仅保存掩码，业务摘要不返回证件、手机号或紧急联系人', async (t) => {
-  const { app, directory, register, patch } = setup(t)
+  const { app, directory, register, patch } = await setup(t)
   const res = await register({
     identityType: '居民身份证',
     identityTail: '123x',
@@ -108,7 +109,7 @@ test('联系方式仅保存掩码，业务摘要不返回证件、手机号或�
 })
 
 test('登记待审核时仍为空置，审核后清除空置标记并等待核实用途', async (t) => {
-  const { app, register, directory } = setup(t)
+  const { app, register, directory } = await setup(t)
   const row = (await register({ houseId: 10 })).json<Resident>()
   const use = async () => (await directory()).houses.find((h) => h.id === 10)?.useType
   assert.equal(await use(), '空置')
@@ -118,7 +119,7 @@ test('登记待审核时仍为空置，审核后清除空置标记并等待核�
 })
 
 test('资料校验拒绝无效日期、选项、联系方式及超长证件号码', async (t) => {
-  const { register } = setup(t)
+  const { register } = await setup(t)
   for (const fields of [
     { sex: '3' },
     { registrationType: '常住' },
@@ -134,7 +135,7 @@ test('资料校验拒绝无效日期、选项、联系方式及超长证件号�
 })
 
 test('居民与医疗共享出生日期，健康档案校验失败不会改动居民数据', async (t) => {
-  const { app, directory, patch } = setup(t)
+  const { app, directory, patch } = await setup(t)
   const profiles = async () => (await app.inject('/api/medical')).json<MedicalData>().profiles
   assert.equal((await patch(1, { birthDate: '1963-06-08' })).statusCode, 200)
   assert.equal((await profiles()).find((r) => r.residentId === 1)?.birthDate, '1963-06-08')

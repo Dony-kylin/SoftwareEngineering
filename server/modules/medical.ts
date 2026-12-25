@@ -1,3 +1,4 @@
+import { access } from '../access.ts'
 import type { FastifyInstance } from 'fastify'
 import type { DatabaseSync } from 'node:sqlite'
 import { capacity, periods, type Period } from '../../shared/medical.ts'
@@ -92,17 +93,41 @@ export function registerMedical(app: FastifyInstance, db: DatabaseSync) {
     check(profile?.screening === 'clear', '接种禁忌未核验通过，请检查健康档案', 409)
   }
 
-  app.get(prefix, () => {
+  app.get(prefix, access('medical'), (req) => {
+    const user = req.viewer!
+    const self = user.role === 'resident',
+      doctor = user.role === 'doctor',
+      pharmacy = user.role === 'pharmacy'
+    check(user.role === 'admin' || self || doctor || pharmacy, '当前角色没有医疗数据范围', 403)
     const dates = days()
+    // 所有明细共用同一个预约范围，接种由社区医生共同办理。
+    const scope = self
+      ? ' WHERE resident_id=?'
+      : doctor
+        ? ' WHERE doctor_id=? OR vaccine_id IS NOT NULL'
+        : pharmacy
+          ? ` WHERE id IN (SELECT v.booking_id FROM med_visits v JOIN med_prescriptions p
+        ON p.booking_id=v.booking_id WHERE v.pharmacist IS NULL)`
+          : ''
+    const params = self ? [user.residentId] : doctor ? [user.doctorId] : []
+    const allowed = ' WHERE booking_id IN (SELECT id FROM med_bookings' + scope + ')'
     const rx = db
-      .prepare('SELECT booking_id,drug_id AS drugId,quantity,instructions FROM med_prescriptions')
-      .all()
+      .prepare(
+        'SELECT booking_id,drug_id AS drugId,quantity,instructions FROM med_prescriptions' +
+          allowed,
+      )
+      .all(...params)
     const records = db
       .prepare(
-        `SELECT booking_id AS bookingId,complaint,present_illness AS presentIllness,diagnosis,
-   plan,revisit_date AS revisitDate,pharmacist FROM med_visits ORDER BY booking_id DESC`,
+        'SELECT booking_id AS bookingId,pharmacist' +
+          (pharmacy
+            ? ''
+            : ',complaint,present_illness AS presentIllness,diagnosis,plan,revisit_date AS revisitDate') +
+          ' FROM med_visits' +
+          allowed +
+          ' ORDER BY booking_id DESC',
       )
-      .all()
+      .all(...params)
     // 按挂号编号归集处方明细，避免为每份病历单独查库。无处方的病历返回空数组。
     const byVisit = new Map<number, typeof rx>()
     for (const item of rx) {
@@ -115,20 +140,39 @@ export function registerMedical(app: FastifyInstance, db: DatabaseSync) {
     return {
       today: dates[0],
       days: dates,
-      drugs: db.prepare('SELECT * FROM med_drugs ORDER BY id').all(),
+      drugs: self
+        ? db
+            .prepare(
+              'SELECT id,name,spec FROM med_drugs WHERE id IN (SELECT drug_id FROM med_prescriptions' +
+                allowed +
+                ')',
+            )
+            .all(...params)
+        : db.prepare('SELECT * FROM med_drugs ORDER BY id').all(),
       vaccines: db
         .prepare(
           'SELECT id,name,min_age AS minAge,max_age AS maxAge,stock FROM med_vaccines ORDER BY id',
         )
         .all(),
-      bookings: db.prepare(bookings + ' ORDER BY id DESC').all(),
-      profiles: db.prepare(profiles).all(),
+      // 用汇总数计算余号，居民无需读取其他人的预约明细。
+      usage: db
+        .prepare(
+          `SELECT doctor_id AS doctorId,vaccine_id AS vaccineId,day,period,count(*) AS used
+        FROM med_bookings WHERE status<>'cancelled' AND day>=? GROUP BY doctor_id,vaccine_id,day,period`,
+        )
+        .all(dates[0]),
+      bookings: db.prepare(bookings + scope + ' ORDER BY id DESC').all(...params),
+      profiles: pharmacy
+        ? []
+        : self
+          ? db.prepare(profiles + ' AND r.id=?').all(user.residentId)
+          : db.prepare(profiles).all(),
       visits: records.map((row) => ({ ...row, drugs: byVisit.get(Number(row.bookingId)) ?? [] })),
     }
   })
 
   // 此处的 id 是居民编号。首次保存时创建档案，随后更新同一行。
-  app.put(prefix + '/profiles/:id', (req) => {
+  app.put(prefix + '/profiles/:id', access('clinical'), (req) => {
     const id = positive(Number(body(req.params).id))
     approved(id)
     const { birthDate, screening, history, allergies, chronic } = body(req.body)
@@ -176,10 +220,15 @@ export function registerMedical(app: FastifyInstance, db: DatabaseSync) {
     })
   })
 
-  app.post(prefix + '/bookings', (req, reply) =>
+  app.post(prefix + '/bookings', access('booking'), (req, reply) =>
     transaction(() => {
       const input = body(req.body)
       const residentId = positive(input.residentId)
+      check(
+        req.viewer!.role === 'admin' || req.viewer!.residentId === residentId,
+        '只能为本人预约',
+        403,
+      )
       approved(residentId)
       const doctorId = input.doctorId == null ? null : positive(input.doctorId)
       const vaccineId = input.vaccineId == null ? null : positive(input.vaccineId)
@@ -243,9 +292,17 @@ export function registerMedical(app: FastifyInstance, db: DatabaseSync) {
   const finish = db.prepare(
     'UPDATE med_bookings SET status=?,finished_at=CURRENT_TIMESTAMP WHERE id=?',
   )
-  app.post(prefix + '/bookings/:id/cancel', (req) =>
+  app.post(prefix + '/bookings/:id/cancel', access('booking'), (req) =>
     transaction(() => {
       const id = positive(Number(body(req.params).id))
+      check(
+        req.viewer!.role === 'admin' ||
+          db
+            .prepare('SELECT id FROM med_bookings WHERE id=? AND resident_id=?')
+            .get(id, req.viewer!.residentId),
+        '只能取消本人预约',
+        403,
+      )
       const row = pending(id)
       if (row.vaccineId)
         db.prepare('UPDATE med_vaccines SET stock=stock+1 WHERE id=?').run(row.vaccineId)
@@ -255,7 +312,7 @@ export function registerMedical(app: FastifyInstance, db: DatabaseSync) {
   )
 
   // 预约时已经预留一份疫苗，此处只登记完成状态和时间。
-  app.post(prefix + '/bookings/:id/vaccinate', (req) =>
+  app.post(prefix + '/bookings/:id/vaccinate', access('clinical'), (req) =>
     transaction(() => {
       const id = positive(Number(body(req.params).id))
       const row = pending(id)
@@ -268,9 +325,17 @@ export function registerMedical(app: FastifyInstance, db: DatabaseSync) {
     }),
   )
 
-  app.post(prefix + '/bookings/:id/visit', (req) =>
+  app.post(prefix + '/bookings/:id/visit', access('clinical'), (req) =>
     transaction(() => {
       const id = positive(Number(body(req.params).id))
+      check(
+        req.viewer!.role === 'admin' ||
+          db
+            .prepare('SELECT id FROM med_bookings WHERE id=? AND doctor_id=?')
+            .get(id, req.viewer!.doctorId),
+        '只能接诊本人名下的挂号',
+        403,
+      )
       const row = pending(id)
       check(row.doctorId, '该预约不是门诊挂号')
       const today = days()[0]
@@ -321,9 +386,9 @@ export function registerMedical(app: FastifyInstance, db: DatabaseSync) {
   )
 
   // 只允许复核有明细且尚未签名的处方，防止重复提交覆盖已有签名。
-  app.post(prefix + '/bookings/:id/review', (req) => {
+  app.post(prefix + '/bookings/:id/review', access('pharmacy'), (req) => {
     const id = positive(Number(body(req.params).id))
-    const signer = field(body(req.body).pharmacist, '复核药师', true, 32)
+    const signer = req.viewer!.displayName
     const result = db
       .prepare(
         `UPDATE med_visits SET pharmacist=? WHERE booking_id=? AND pharmacist IS NULL
@@ -334,7 +399,7 @@ export function registerMedical(app: FastifyInstance, db: DatabaseSync) {
     return { id }
   })
 
-  app.post(prefix + '/stock', (req) =>
+  app.post(prefix + '/stock', access('pharmacy'), (req) =>
     transaction(() => {
       const { kind, id, quantity, name, spec } = body(req.body)
       const n = positive(quantity)

@@ -3,7 +3,13 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 
 // 数组下标加一就是脚本对应的版本号。新脚本追加到末尾，保留已发布版本的顺序。
-const migrations = ['001-initial.sql', '002-medical.sql', '003-community.sql', '004-identity.sql']
+const migrations = [
+  '001-initial.sql',
+  '002-medical.sql',
+  '003-community.sql',
+  '004-identity.sql',
+  '005-access.sql',
+]
 
 /** 打开本地数据库并补齐缺失的迁移。传入 :memory: 可创建独立的内存测试库。 */
 export function openDatabase(path: string) {
