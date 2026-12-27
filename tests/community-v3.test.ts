@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { openDatabase } from '../server/database.ts'
+import { migrations, openDatabase } from '../server/database.ts'
 import { asAdmin } from './client.ts'
 import { createApp } from '../server/app.ts'
 import type { Directory, Resident } from '../shared/community.ts'
@@ -41,7 +41,7 @@ test('从 V2 迁移原生日、病史及挂号，自建住户留空待补录', (
     for (let i = 0; i < 2; i++) {
       const db = openDatabase(path)
       try {
-        assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 5)
+        assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, migrations.length)
         assert.equal(
           db.prepare('SELECT birth_date FROM residents WHERE id=1').get()?.birth_date,
           '1950-02-03',

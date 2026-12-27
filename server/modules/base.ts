@@ -139,6 +139,27 @@ export function registerBase(
        JOIN med_prescriptions p ON v.booking_id=p.booking_id WHERE v.pharmacist IS NULL`,
         )
         .all()
+    // 颐养床位按护理等级匹配床位，需要出生日期计算年龄，但不返回联系方式与证件信息。
+    if (user.role === 'care')
+      return db
+        .prepare(
+          `SELECT id,name,status,birth_date AS birthDate
+       FROM residents WHERE status='approved' ORDER BY id`,
+        )
+        .all()
+        .map(publicRow)
+    // 颐养照护员只读取在住居民，姓名用于照护记录页面。
+    if (user.role === 'nurse')
+      return db
+        .prepare(
+          `SELECT r.id,r.name,r.status,r.birth_date AS birthDate
+       FROM residents r
+       WHERE r.status='approved'
+         AND r.id IN (SELECT resident_id FROM care_applications WHERE status='admitted')
+       ORDER BY r.id`,
+        )
+        .all()
+        .map(publicRow)
     return []
   }
   app.get('/api/directory', access('signedIn'), (req) => {

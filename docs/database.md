@@ -1,6 +1,6 @@
 # 智慧社区数据库设计与变更记录
 
-**当前数据库版本为 5，最后核对日期为 2026-12-25。** 本文记录已实现的结构。讨论中的设计放在「待定设计」，完成迁移和验证后再写入数据字典与变更记录。
+**当前数据库版本为 7，最后核对日期为 2026-12-27。** 本文记录已实现的结构。讨论中的设计放在「待定设计」，完成迁移和验证后再写入数据字典与变更记录。
 
 ## 版本记录
 
@@ -8,6 +8,8 @@
 
 | 版本 | 日期 | 变更内容与原因 | 对已有数据的影响 | 迁移脚本 |
 | --- | --- | --- | --- | --- |
+| 6 → 7 | 2026-12-27 | 新增 `careRecord` 权限和 `nurse` 角色，照护员只读在住记录并追加照护记录 | 既有账号、角色和业务数据不变；`admin`、`care` 同步获得 `careRecord` | [007-care-roles.sql](../server/migrations/007-care-roles.sql) |
+| 5 → 6 | 2026-12-27 | 颐养中心床位、入住申请和照护记录，共新增 3 张表 | 旧居民、医疗和账号数据不变，新库写入 12 张虚构床位 | [006-care.sql](../server/migrations/006-care.sql) |
 | 4 → 5 | 2026-12-25 | 统一登录、账户管理、角色授权和会话，共新增 6 张表 | 旧档案和医疗记录不变，首次启动创建管理员，居民档案不会自动生成账号 | [005-access.sql](../server/migrations/005-access.sql) |
 | 3 → 4 | 2026-12-25 | 居民可录入完整身份证号，增加加密存储、查重索引和绑定保护 | 既有证件尾号保留，不推算完整号码。居民主键和医疗外键保持不变 | [004-identity.sql](../server/migrations/004-identity.sql) |
 | 2 → 3 | 2026-12-25 | 扩展居民、家庭、住宅、网格与医生档案。居民和医疗共用出生日期 | 保留主键、住址、审核状态、预约和病历，迁移原有生日。仅为匹配初始样例的记录补充虚构资料 | [003-community.sql](../server/migrations/003-community.sql) |
@@ -18,7 +20,7 @@
 
 项目使用 SQLite，默认文件为 `data/community.sqlite`，可用 `DB_PATH` 修改。每名成员维护自己的本地数据。Git 共享迁移脚本和本文档。
 
-[数据库初始化代码](../server/database.ts) 开启外键检查，在事务中读取 `PRAGMA user_version` 并按 `migrations` 数组顺序执行剩余脚本。空库依次执行 001 至 005，旧库从下一版本开始执行，例如版本 4 只执行 005。版本 5 跳过升级。遇到未知版本拒绝启动。新增脚本还需追加到数组末尾。
+[数据库初始化代码](../server/database.ts) 开启外键检查，在事务中读取 `PRAGMA user_version` 并按 `migrations` 数组顺序执行剩余脚本。空库依次执行 001 至 007，旧库从下一版本开始执行，例如版本 5 只执行 006 和 007，版本 6 只执行 007。版本 7 跳过升级。遇到未知版本拒绝启动。新增脚本还需追加到数组末尾。
 
 脚本失败时，未提交的事务会随连接关闭而回滚。升级前先停服并备份，旧分支使用单独的 DB_PATH。不要手工降低版本号。若多个分支使用同一迁移编号，合并前比对脚本和实际表结构，协调编号和各自的升级路径。
 
@@ -51,6 +53,10 @@ erDiagram
     med_bookings ||--o| med_visits : "完成问诊"
     med_visits ||--o{ med_prescriptions : "开具"
     med_drugs ||--o{ med_prescriptions : "指定药品"
+    residents ||--o{ care_applications : "床位申请"
+    care_beds |o--o| residents : "当前入住"
+    care_beds ||--o{ care_applications : "分配"
+    care_applications ||--o{ care_records : "照护"
     houses {
         INTEGER id PK
         TEXT address UK
@@ -84,7 +90,7 @@ erDiagram
 
 ## 数据字典
 
-九张表均使用 SQLite 的 `STRICT` 模式。名为 `id` 的列都是整数主键，插入时省略该字段由数据库分配编号。页面中的 `R0001` 等格式仅供展示。
+所有业务表均使用 SQLite 的 `STRICT` 模式，当前共 18 张表。名为 `id` 的列都是整数主键，插入时省略该字段由数据库分配编号。页面中的 `R0001` 等格式仅供展示。
 
 ### 住宅表 `houses`
 
@@ -148,13 +154,13 @@ erDiagram
 | 表 | 字段、类型与规则 |
 | --- | --- |
 | `users` | `id` INTEGER 主键。文本列 `username` 忽略大小写唯一，`display_name` 为显示姓名，`password_hash` 保存盐和 scrypt 结果，`status` 为 pending、active 或 disabled，`created_at` 默认当前 UTC 时间。可空整数外键 `resident_id` 和 `doctor_id` 分别引用居民和医生主键，两列分别唯一且不能同时非空 |
-| `roles` | `code` TEXT 主键，`name` TEXT 唯一，预置 8 种角色 |
-| `permissions` | `code` TEXT 主键，`name` TEXT 唯一，预置 9 项权限 |
+| `roles` | `code` TEXT 主键，`name` TEXT 唯一，预置 9 种角色 |
+| `permissions` | `code` TEXT 主键，`name` TEXT 唯一，预置 10 项权限 |
 | `user_roles` | `user_id` INTEGER 主键，引用账号并随账号删除。`role_code` TEXT 引用角色。一个账号只分配一个角色 |
 | `role_permissions` | `role_code` 和 `permission_code` 均为 TEXT，分别引用角色和权限，组成联合主键 |
 | `sessions` | `token_hash` TEXT 主键，保存随机会话令牌的 SHA-256 摘要。`user_id` INTEGER 引用账号，建索引并随账号删除。`expires_at` INTEGER 为到期时间，单位为 Unix 秒 |
 
-[账号服务](../server/access.ts) 在事务内创建账号与角色关系。居民自助申请默认为待审核，启用须绑定已入档居民。社区医生须绑定医生名录。停用保留档案绑定，调整账号时撤销原有会话。首次初始化只在账号表为空时允许，不预置密码。旧档案继续通过原主键关联，不能将账号编号用作居民编号。
+[账号服务](../server/access.ts) 在事务内创建账号与角色关系。居民自助申请默认为待审核，启用须绑定已入档居民。社区医生须绑定医生名录。停用保留档案绑定，调整账号时撤销原有会话。首次初始化只在账号表为空时允许，不预置密码。旧档案继续通过原主键关联，不能将账号编号用作居民编号。版本 7 增加 `careRecord` 权限和 `nurse` 角色：`nurse` 只能访问在住居民照护接口，`care` 与 `admin` 同时保留床位管理和照护记录能力。
 
 ### 医疗表（版本 5）
 
@@ -177,9 +183,29 @@ erDiagram
 - 健康档案在页面上按居民编号汇总个人资料、病历和接种记录。未补录资料的居民也能挂号，不自动生成虚构病史。
 - 003 先将医疗表中的出生日期迁至 `residents.birth_date`，再删除旧列。医疗接口仍返回 birthDate，保存时在一个事务中写入居民生日和医疗资料。直接读表的代码须改用居民表。
 
+### 颐养床位表（版本 6）
+
+下表中 `I` 代表 INTEGER，`T` 代表 TEXT，`R` 代表 REAL。床位、申请和照护记录都通过居民编号引用基础档案，不重复保存姓名、手机号和住址。
+
+| 表 | 主键、外键 | 其他字段、默认值与约束 |
+| --- | --- | --- |
+| `care_beds` 床位 | `id` I 主键 | `center` T 颐养中心名称，`floor` I 楼层，`room` T 房间号，`bed_no` T 床号，四者联合唯一。`bed_type` T 为自理、半自理、失能或特护；`room_type` T 为单人间、双人间或多人间；`care_level` T 为一级、二级或三级；`fee_month` R 为月收费，须大于零。`status` T 默认 free，可取 free、occupied、reserved、maintenance。`resident_id` I 可空并引用居民，`admitted_on` T 为当前床位入住日期，转床时更新为转入日期；`updated_at` T 默认当前时间。占用状态必须同时有居民和入住日期，其他状态不能残留这两项 |
+| `care_applications` 入住申请 | `id` I 主键，`resident_id` I 引用居民，`bed_id` I 可空并引用床位 | `care_level` T 一级、二级或三级，`care_need` T 照护需求，`expected_on` T 期望入住日期。`status` T 默认 pending，可取 pending、approved、admitted、discharged、rejected。评估字段 `assessment`、`assessed_by`、`assessed_at`，入住字段 `admitted_on`、`payment`（月付、季付或年付），退住字段 `discharged_on`。`created_at`、`updated_at` T 默认当前时间。状态与字段由 CHECK 约束保持一致，退住后保留最后一张床位 |
+| `care_records` 照护记录 | `id` I 主键，`application_id` I 引用申请 | `content` T 记录内容，去除首尾空格后 1 至 500 字；`recorded_by` T 为当前账号显示姓名；`recorded_at` T 默认当前时间 |
+
+**约束和事务**
+
+- `care_one_active_application` 是部分唯一索引，限制同一居民只能有一张 pending、approved 或 admitted 的申请。退住或未通过后可以重新申请。
+- `care_one_bed_application` 是部分唯一索引，限制同一张床位只能被一张 approved 或 admitted 的申请引用。接口再在事务内检查床位状态并用条件更新占用床位，数据库索引作为最终兜底。
+- `care_application_guard` 触发器阻止修改申请单的居民编号。`care_records_after_admission` 触发器阻止在待评估或未通过阶段写入照护记录。
+- 评估通过时可预留一张等级匹配的空闲床位；退回评估释放预留床位。办理入住在同一事务中占用床位并写入入住日期和缴费方式。转床先释放原床位再占用新床位，任一步失败整笔回滚。退住释放床位并把申请归档。
+- 数据库触发器允许已入住或已退住申请写入照护记录；日常照护接口只接受已入住申请，退住说明由退住操作追加到同一张表。办理入住和转床都会自动写入记录，退住总会追加一条记录（说明为空时记录退住日期），记录人取当前登录账号。
+- 颐养中心只读取居民档案的姓名和出生日期，以及健康档案的既往史、过敏史和慢病标签；不读取联系方式、证件、住址和接种禁忌。
+- 页面中的床位编号 `B-001` 由主键补零展示，申请编号 `BED-2026-0001` 由提交年份和主键生成，都不单独存表。
+
 ## 初始数据与核对方法
 
-全新数据库包含 12 套住宅、3 位医生、10 位居民。其中 8 位已入档，2 位待审核。另有 3 种示例药品、2 种示例疫苗，初始预约和病历为空。后续业务操作会改变这些数量。可在 SQLite 查询工具中执行以下只读检查。
+全新数据库包含 12 套住宅、3 位医生、10 位居民。其中 8 位已入档，2 位待审核。另有 3 种示例药品、2 种示例疫苗、12 张颐养床位（其中 1 张维修），初始预约、病历、床位申请和照护记录为空。后续业务操作会改变这些数量。可在 SQLite 查询工具中执行以下只读检查。
 
 ```sql
 PRAGMA user_version;
@@ -195,9 +221,12 @@ SELECT COUNT(*) AS drugs FROM med_drugs;
 SELECT COUNT(*) AS vaccines FROM med_vaccines;
 SELECT COUNT(*) AS bookings FROM med_bookings;
 SELECT COUNT(*) AS visits FROM med_visits;
+SELECT COUNT(*) AS beds FROM care_beds;
+SELECT COUNT(*) AS care_applications FROM care_applications;
+SELECT COUNT(*) AS care_records FROM care_records;
 ```
 
-当前预期版本为 5。首次创建管理员前账户数为 0，角色数为 8，权限数为 9，新库的 `bound_identities` 为 0。[权限测试](../tests/access.test.ts)验证注册审核、会话撤销、角色与数据范围。[身份证测试](../tests/identity.test.ts)覆盖版本 3 升级、补录、加密查重和密钥检查。外键检查应返回零行。[基础库升级测试](../tests/community-v3.test.ts)验证版本 2 迁移、家庭关联、资料遮蔽与医疗联动。[医疗测试](../tests/medical.test.ts)验证版本 1 起步的升级过程、重启库存与业务约束。
+当前预期版本为 7。首次创建管理员前账户数为 0，角色数为 9，权限数为 10，新库的 `bound_identities` 为 0，`beds` 为 12，床位申请和照护记录为 0。[权限测试](../tests/access.test.ts)验证注册审核、会话撤销、角色与数据范围。[身份证测试](../tests/identity.test.ts)覆盖版本 3 升级、补录、加密查重和密钥检查。外键检查应返回零行。[基础库升级测试](../tests/community-v3.test.ts)验证版本 2 迁移、家庭关联、资料遮蔽与医疗联动。[医疗测试](../tests/medical.test.ts)验证版本 1 起步的升级过程、重启库存与业务约束。[颐养床位测试](../tests/care.test.ts)验证版本 5 升级、申请评估、床位重复分配、转床退住和权限范围。
 
 ## 待定设计
 
@@ -206,8 +235,8 @@ SELECT COUNT(*) AS visits FROM med_visits;
 | 模块 | 后续需要共同确认的问题 |
 | --- | --- |
 | 基础数据 | 如何核验居民身份、处理异址家庭、记录审核人及保留历次变更？ |
-| 社区医疗 | 哪些健康档案字段供家庭医生、颐养和食堂查询？ |
-| 颐养床位 | 怎样保证同一床位不能同时分配给两位居民？ |
+| 社区医疗 | 哪些健康档案字段供家庭医生和食堂查询？ |
+| 颐养床位 | 护理等级与 ADL 评分的量化对应、外部养老服务器同步如何设计？ |
 | 家庭医生 | 签约、随访和解约记录如何关联居民与医生？ |
 | 社区食堂 | 如何记录订餐时的禁忌核对结果，并限制可见的健康信息？ |
 

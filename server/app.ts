@@ -3,6 +3,7 @@ import { openDatabase } from './database.ts'
 import { identityStore } from './identity.ts'
 import { registerBase } from './modules/base.ts'
 import { registerMedical } from './modules/medical.ts'
+import { registerCare } from './modules/care.ts'
 import { registerAccess, access } from './access.ts'
 
 /** 创建共享同一数据库连接的服务。监听端口由入口文件负责，测试可直接注入请求。 */
@@ -23,5 +24,6 @@ export function createApp(path: string, keyPath?: string) {
   }))
   registerBase(app, db, protect)
   registerMedical(app, db)
+  registerCare(app, db)
   return app
 }
