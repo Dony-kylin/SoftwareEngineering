@@ -93,9 +93,11 @@ export interface Directory {
   residents: Resident[]
 }
 
-/** 医疗工作台只依赖选人必需字段，药房不会收到生日和证件信息。 */
+/** 业务工作台只依赖选人必需字段，药房不会收到生日和证件信息。颐养床位另需年龄。 */
 export type ServiceResident = Pick<Resident, 'id' | 'name' | 'status'> & {
   hasIdentityNumber?: boolean
+  sex?: ResidentDetails['sex']
+  birthDate?: string | null
 }
 export type ScopedDirectory =
   | Directory

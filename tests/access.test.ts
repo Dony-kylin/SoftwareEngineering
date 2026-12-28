@@ -61,7 +61,7 @@ test('首次初始化、未登录拦截、自主注册、审核绑定与停用�
   const response = await admin.inject('/api/users')
   assert.doesNotMatch(response.body, /password|token_hash|session/i)
   const { users, roles } = response.json<AccessList>()
-  assert.equal(roles.length, 8)
+  assert.equal(roles.length, 9)
   assert.equal(users[0].role, 'resident')
   assert.equal(users[0].residentId, null)
   assert.equal(users[0].status, 'pending')

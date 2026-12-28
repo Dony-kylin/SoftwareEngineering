@@ -1,5 +1,13 @@
 export type Role =
-  'admin' | 'community' | 'resident' | 'doctor' | 'pharmacy' | 'care' | 'family' | 'canteen'
+  | 'admin'
+  | 'community'
+  | 'resident'
+  | 'doctor'
+  | 'pharmacy'
+  | 'care'
+  | 'nurse'
+  | 'family'
+  | 'canteen'
 export type Permission =
   | 'accounts'
   | 'directory'
@@ -8,6 +16,7 @@ export type Permission =
   | 'clinical'
   | 'pharmacy'
   | 'care'
+  | 'careRecord'
   | 'family'
   | 'canteen'
 export interface Account {

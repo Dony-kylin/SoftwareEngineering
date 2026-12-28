@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asAdmin } from './client.ts'
 import { createApp } from '../server/app.ts'
+import { migrations } from '../server/database.ts'
 import type { Resident } from '../shared/community.ts'
 
 // 使用虚构地址码，校验位为 X。只用于结构校验及接口测试。
@@ -122,7 +123,7 @@ test('V3 尾号保留，补录后加密并查重，重启时检验原密钥', as
   assert.equal(readFileSync(path).includes(identityNumber), false)
   const upgraded = new DatabaseSync(path)
   try {
-    assert.equal(upgraded.prepare('PRAGMA user_version').get()?.user_version, 6)
+    assert.equal(upgraded.prepare('PRAGMA user_version').get()?.user_version, migrations.length)
     assert.deepEqual(upgraded.prepare('PRAGMA foreign_key_check').all(), [])
     const record = upgraded
       .prepare(

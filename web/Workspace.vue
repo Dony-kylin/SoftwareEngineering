@@ -22,6 +22,11 @@ import Residents from './modules/base/Residents.vue'
 import medical from './modules/medical/index.ts'
 import Medical from './modules/medical/Medical.vue'
 import care from './modules/care/index.ts'
+import Care from './modules/care/Care.vue'
+import careSelf from './modules/care/self.ts'
+import CareSelf from './modules/care/CareSelf.vue'
+import careNurse from './modules/care/nurse.ts'
+import CareNurse from './modules/care/CareNurse.vue'
 import family from './modules/family/index.ts'
 import canteen from './modules/canteen/index.ts'
 import Canteen from './modules/canteen/Canteen.vue'
@@ -41,12 +46,17 @@ const services = [
   { ...family, permission: 'family' },
   { ...canteen, permission: 'canteen' },
 ] as const
-// 食堂同时面向食堂管理员（canteen 权限）和订餐居民（resident 角色）。
-const available = services.filter(
-  (item) =>
-    can(item.permission) ||
-    (item.title === canteen.title && props.viewer.role === 'resident'),
-)
+// 食堂同时面向食堂管理员（canteen 权限）和订餐居民（resident 角色）；
+// 颐养另有居民自助端与护理员端，按角色追加。
+const available = [
+  ...services.filter(
+    (item) =>
+      can(item.permission) ||
+      (item.title === canteen.title && props.viewer.role === 'resident'),
+  ),
+  ...(props.viewer.role === 'resident' ? [{ ...careSelf }] : []),
+  ...(props.viewer.role === 'nurse' ? [{ ...careNurse }] : []),
+]
 const groups = [
   { label: '基础管理', items: can('directory') ? base : [] },
   { label: '社区服务', items: available },
@@ -189,6 +199,9 @@ onMounted(refresh)
           @profile-saved="refresh"
         />
         <Canteen v-else-if="current === canteen.title" :viewer="viewer" />
+        <Care v-else-if="current === care.title" :directory="data" />
+        <CareSelf v-else-if="current === careSelf.title" />
+        <CareNurse v-else-if="current === careNurse.title" :directory="data" />
         <template v-else-if="service">
           <div class="heading">
             <h1>{{ current }}</h1>

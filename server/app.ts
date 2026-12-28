@@ -3,6 +3,7 @@ import { openDatabase } from './database.ts'
 import { identityStore } from './identity.ts'
 import { registerBase } from './modules/base.ts'
 import { registerMedical } from './modules/medical.ts'
+import { registerCare } from './modules/care.ts'
 import { registerCanteen } from './modules/canteen.ts'
 import { registerAccess, access } from './access.ts'
 
@@ -24,6 +25,7 @@ export function createApp(path: string, keyPath?: string) {
   }))
   registerBase(app, db, protect)
   registerMedical(app, db)
+  registerCare(app, db)
   registerCanteen(app, db)
   return app
 }

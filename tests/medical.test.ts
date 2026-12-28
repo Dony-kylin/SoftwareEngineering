@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asAdmin } from './client.ts'
 import { createApp } from '../server/app.ts'
-import { openDatabase } from '../server/database.ts'
+import { migrations, openDatabase } from '../server/database.ts'
 import type { MedicalData } from '../shared/medical.ts'
 
 // 每个接口测试使用独立内存库。app.inject 直接请求 Fastify 路由，无需启动监听端口。
@@ -40,7 +40,7 @@ test('从 V1 升级并重启，保留原档案与医疗库存', () => {
     old.exec("INSERT INTO residents(name,house_id) VALUES('旧库测试',1); PRAGMA user_version=1")
     old.close()
     const db = openDatabase(path)
-    assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 6)
+    assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, migrations.length)
     assert.equal(db.prepare('SELECT count(*) AS n FROM residents').get()?.n, 11)
     assert.equal(db.prepare('SELECT name FROM residents WHERE id=11').get()?.name, '旧库测试')
     db.exec('UPDATE med_drugs SET stock=17 WHERE id=1')
