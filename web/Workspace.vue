@@ -24,6 +24,7 @@ import Medical from './modules/medical/Medical.vue'
 import care from './modules/care/index.ts'
 import family from './modules/family/index.ts'
 import canteen from './modules/canteen/index.ts'
+import Canteen from './modules/canteen/Canteen.vue'
 
 const props = defineProps<{ viewer: Viewer }>()
 const emit = defineEmits<{ logout: [] }>()
@@ -40,7 +41,12 @@ const services = [
   { ...family, permission: 'family' },
   { ...canteen, permission: 'canteen' },
 ] as const
-const available = services.filter((item) => can(item.permission))
+// 食堂同时面向食堂管理员（canteen 权限）和订餐居民（resident 角色）。
+const available = services.filter(
+  (item) =>
+    can(item.permission) ||
+    (item.title === canteen.title && props.viewer.role === 'resident'),
+)
 const groups = [
   { label: '基础管理', items: can('directory') ? base : [] },
   { label: '社区服务', items: available },
@@ -182,6 +188,7 @@ onMounted(refresh)
           :directory="data"
           @profile-saved="refresh"
         />
+        <Canteen v-else-if="current === canteen.title" :viewer="viewer" />
         <template v-else-if="service">
           <div class="heading">
             <h1>{{ current }}</h1>

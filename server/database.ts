@@ -9,6 +9,7 @@ const migrations = [
   '003-community.sql',
   '004-identity.sql',
   '005-access.sql',
+  '006-canteen.sql',
 ]
 
 /** 打开本地数据库并补齐缺失的迁移。传入 :memory: 可创建独立的内存测试库。 */

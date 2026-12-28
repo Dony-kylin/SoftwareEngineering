@@ -122,7 +122,7 @@ test('V3 尾号保留，补录后加密并查重，重启时检验原密钥', as
   assert.equal(readFileSync(path).includes(identityNumber), false)
   const upgraded = new DatabaseSync(path)
   try {
-    assert.equal(upgraded.prepare('PRAGMA user_version').get()?.user_version, 5)
+    assert.equal(upgraded.prepare('PRAGMA user_version').get()?.user_version, 6)
     assert.deepEqual(upgraded.prepare('PRAGMA foreign_key_check').all(), [])
     const record = upgraded
       .prepare(

@@ -41,7 +41,7 @@ test('从 V2 迁移原生日、病史及挂号，自建住户留空待补录', (
     for (let i = 0; i < 2; i++) {
       const db = openDatabase(path)
       try {
-        assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 5)
+        assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 6)
         assert.equal(
           db.prepare('SELECT birth_date FROM residents WHERE id=1').get()?.birth_date,
           '1950-02-03',

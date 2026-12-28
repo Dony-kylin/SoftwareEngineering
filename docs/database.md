@@ -1,6 +1,6 @@
 # 智慧社区数据库设计与变更记录
 
-**当前数据库版本为 5，最后核对日期为 2026-12-25。** 本文记录已实现的结构。讨论中的设计放在「待定设计」，完成迁移和验证后再写入数据字典与变更记录。
+**当前数据库版本为 6，最后核对日期为 2026-12-28。** 本文记录已实现的结构。讨论中的设计放在「待定设计」，完成迁移和验证后再写入数据字典与变更记录。
 
 ## 版本记录
 
@@ -8,6 +8,7 @@
 
 | 版本 | 日期 | 变更内容与原因 | 对已有数据的影响 | 迁移脚本 |
 | --- | --- | --- | --- | --- |
+| 5 → 6 | 2026-12-28 | 新增社区食堂菜单与订单 2 张表，支持供餐限量、膳食禁忌核对快照、备餐配送、取餐核销与评价 | 不改动既有居民、医疗和账号数据；新增 4 个虚构套餐，初始订单为空 | [006-canteen.sql](../server/migrations/006-canteen.sql) |
 | 4 → 5 | 2026-12-25 | 统一登录、账户管理、角色授权和会话，共新增 6 张表 | 旧档案和医疗记录不变，首次启动创建管理员，居民档案不会自动生成账号 | [005-access.sql](../server/migrations/005-access.sql) |
 | 3 → 4 | 2026-12-25 | 居民可录入完整身份证号，增加加密存储、查重索引和绑定保护 | 既有证件尾号保留，不推算完整号码。居民主键和医疗外键保持不变 | [004-identity.sql](../server/migrations/004-identity.sql) |
 | 2 → 3 | 2026-12-25 | 扩展居民、家庭、住宅、网格与医生档案。居民和医疗共用出生日期 | 保留主键、住址、审核状态、预约和病历，迁移原有生日。仅为匹配初始样例的记录补充虚构资料 | [003-community.sql](../server/migrations/003-community.sql) |
@@ -18,7 +19,7 @@
 
 项目使用 SQLite，默认文件为 `data/community.sqlite`，可用 `DB_PATH` 修改。每名成员维护自己的本地数据。Git 共享迁移脚本和本文档。
 
-[数据库初始化代码](../server/database.ts) 开启外键检查，在事务中读取 `PRAGMA user_version` 并按 `migrations` 数组顺序执行剩余脚本。空库依次执行 001 至 005，旧库从下一版本开始执行，例如版本 4 只执行 005。版本 5 跳过升级。遇到未知版本拒绝启动。新增脚本还需追加到数组末尾。
+[数据库初始化代码](../server/database.ts) 开启外键检查，在事务中读取 `PRAGMA user_version` 并按 `migrations` 数组顺序执行剩余脚本。空库依次执行 001 至 006，旧库从下一版本开始执行，例如版本 5 只执行 006。版本 6 跳过升级。遇到未知版本拒绝启动。新增脚本还需追加到数组末尾。
 
 脚本失败时，未提交的事务会随连接关闭而回滚。升级前先停服并备份，旧分支使用单独的 DB_PATH。不要手工降低版本号。若多个分支使用同一迁移编号，合并前比对脚本和实际表结构，协调编号和各自的升级路径。
 
@@ -51,6 +52,8 @@ erDiagram
     med_bookings ||--o| med_visits : "完成问诊"
     med_visits ||--o{ med_prescriptions : "开具"
     med_drugs ||--o{ med_prescriptions : "指定药品"
+    residents ||--o{ canteen_orders : "订餐"
+    canteen_dishes ||--o{ canteen_orders : "对应套餐"
     houses {
         INTEGER id PK
         TEXT address UK
@@ -84,7 +87,7 @@ erDiagram
 
 ## 数据字典
 
-九张表均使用 SQLite 的 `STRICT` 模式。名为 `id` 的列都是整数主键，插入时省略该字段由数据库分配编号。页面中的 `R0001` 等格式仅供展示。
+本项目各表均使用 SQLite 的 `STRICT` 模式。名为 `id` 的列都是整数主键，插入时省略该字段由数据库分配编号。页面中的 `R0001` 等格式仅供展示。
 
 ### 住宅表 `houses`
 
@@ -177,9 +180,22 @@ erDiagram
 - 健康档案在页面上按居民编号汇总个人资料、病历和接种记录。未补录资料的居民也能挂号，不自动生成虚构病史。
 - 003 先将医疗表中的出生日期迁至 `residents.birth_date`，再删除旧列。医疗接口仍返回 birthDate，保存时在一个事务中写入居民生日和医疗资料。直接读表的代码须改用居民表。
 
+### 社区食堂表（版本 6）
+
+| 表 | 主键、外键 | 其他字段、默认值与约束 |
+| --- | --- | --- |
+| `canteen_dishes` 套餐目录 | `id` I 主键，`code` T 套餐编号唯一 | `name` T 名称，`periods` T 适用餐次（breakfast/lunch/dinner 逗号分隔），`price_cents` I 非负价格（分），`contents` T 套餐内容，`diet_tags` T 适合膳食（regular/low_salt/low_sugar/soft/liquid），`allergen_keywords` T 过敏原关键词，`chronic_warnings` T 慢病提示词，`daily_limit` I 每日上限 > 0，`active` I 上架标记 0/1，`created_at` T 默认当前时间 |
+| `canteen_orders` 订餐订单 | `id` I 主键，`order_no` T 单号唯一（`MEAL-YYYYMMDD-XXXX`）。`resident_id` I 引用居民，`dish_id` I 引用套餐，`created_by` I 可空引用操作账号 | `quantity` I 为 1 至 20，`meal_date` T 供餐日期，`period`、`dine_type`、`diet_requirement` 均为带 CHECK 的枚举文本；`address`、`expected_time` 为配送地址与期望时间；`conflict_warnings` T 保存命中提示 JSON 数组，`check_result` T 为 passed/confirmed，`confirmed` I 为二次确认标记；`status` T 为 pending/preparing/ready/delivering/completed/cancelled；`pickup_code` T 取餐码，`delivery_person` T 配送员；`score` I 为 1 至 5 或空，`review` T 评价，`reviewed_at`、`verified_at`、`cancelled_at` 为可空时间戳，`created_at` T 默认当前时间 |
+
+**约束和业务规则**
+
+- 索引 `canteen_orders_resident(resident_id, id DESC)` 支持“我的订单”，`canteen_orders_day(meal_date, status)` 支持按供餐日统计与备餐列表。
+- 下单时服务端只读 `med_profiles.allergies` 与 `med_profiles.chronic`，用[食堂共享规则](../shared/canteen.ts)匹配套餐关键词；命中冲突且未确认时返回 409 与 `CONFLICT_NEED_CONFIRM`，确认后把提示快照和 `confirmed=1` 写入订单。食堂端不返回完整病史。
+- 每日上限按“套餐 + 供餐日 + 餐次”汇总未取消订单数量，在写事务内校验。堂食/自取按 pending→preparing→ready→completed 流转，完成时校验取餐码；配送单增加 delivering 状态并以签收完成。仅 pending 订单可由居民取消，完成后每单可评价一次。
+
 ## 初始数据与核对方法
 
-全新数据库包含 12 套住宅、3 位医生、10 位居民。其中 8 位已入档，2 位待审核。另有 3 种示例药品、2 种示例疫苗，初始预约和病历为空。后续业务操作会改变这些数量。可在 SQLite 查询工具中执行以下只读检查。
+全新数据库包含 12 套住宅、3 位医生、10 位居民。其中 8 位已入档，2 位待审核。另有 3 种示例药品、2 种示例疫苗、4 个食堂示例套餐，初始预约、病历和食堂订单为空。后续业务操作会改变这些数量。可在 SQLite 查询工具中执行以下只读检查。
 
 ```sql
 PRAGMA user_version;
@@ -195,9 +211,11 @@ SELECT COUNT(*) AS drugs FROM med_drugs;
 SELECT COUNT(*) AS vaccines FROM med_vaccines;
 SELECT COUNT(*) AS bookings FROM med_bookings;
 SELECT COUNT(*) AS visits FROM med_visits;
+SELECT COUNT(*) AS dishes FROM canteen_dishes;
+SELECT COUNT(*) AS canteen_orders FROM canteen_orders;
 ```
 
-当前预期版本为 5。首次创建管理员前账户数为 0，角色数为 8，权限数为 9，新库的 `bound_identities` 为 0。[权限测试](../tests/access.test.ts)验证注册审核、会话撤销、角色与数据范围。[身份证测试](../tests/identity.test.ts)覆盖版本 3 升级、补录、加密查重和密钥检查。外键检查应返回零行。[基础库升级测试](../tests/community-v3.test.ts)验证版本 2 迁移、家庭关联、资料遮蔽与医疗联动。[医疗测试](../tests/medical.test.ts)验证版本 1 起步的升级过程、重启库存与业务约束。
+当前预期版本为 6。首次创建管理员前账户数为 0，角色数为 8，权限数为 9，新库的 `bound_identities` 为 0，食堂套餐数为 4、订单数为 0。[权限测试](../tests/access.test.ts)验证注册审核、会话撤销、角色与数据范围。[身份证测试](../tests/identity.test.ts)覆盖版本 3 升级、补录、加密查重和密钥检查。外键检查应返回零行。[基础库升级测试](../tests/community-v3.test.ts)验证版本 2 迁移、家庭关联、资料遮蔽与医疗联动。[医疗测试](../tests/medical.test.ts)验证版本 1 起步的升级过程、重启库存与业务约束。[食堂测试](../tests/canteen.test.ts)验证禁忌二次确认、每日限量、取消规则、取餐核销、配送签收与评价。
 
 ## 待定设计
 
@@ -209,7 +227,7 @@ SELECT COUNT(*) AS visits FROM med_visits;
 | 社区医疗 | 哪些健康档案字段供家庭医生、颐养和食堂查询？ |
 | 颐养床位 | 怎样保证同一床位不能同时分配给两位居民？ |
 | 家庭医生 | 签约、随访和解约记录如何关联居民与医生？ |
-| 社区食堂 | 如何记录订餐时的禁忌核对结果，并限制可见的健康信息？ |
+| 社区食堂 | 版本 6 已保存命中提示与居民确认结论，食堂端不返回完整病史；在线充值支付、配送照片上传、线下代订签字表与复杂对账图表待后续迭代。 |
 
 ## 后续更新方法
 
