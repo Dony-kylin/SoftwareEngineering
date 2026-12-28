@@ -426,3 +426,64 @@ test('食堂管理员可代老人登记，居民请求中的 residentId 被忽�
     '居民订单必须全部属于本人',
   )
 })
+
+test('按期望时间与签收时间统计履约准时率和异常单', async (t) => {
+  const { staff, order } = await setup(t)
+  const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
+  // 生成相对当前北京时间偏移 N 分钟的 datetime-local 字符串。
+  const beijingWall = (offsetMinutes: number) =>
+    new Date(Date.now() + 8 * 3600000 + offsetMinutes * 60000).toISOString().slice(0, 16)
+
+  const createDelivery = async (expectedTime?: string) => {
+    const res = await staff.inject({
+      method: 'POST',
+      url: '/api/canteen/orders',
+      payload: order({
+        residentId: 1,
+        mealDate: today,
+        dineType: 'delivery',
+        address: '准时率测试地址',
+        ...(expectedTime ? { expectedTime } : {}),
+      }),
+    })
+    assert.equal(res.statusCode, 201, res.body)
+    return res.json().id as number
+  }
+  const finishDelivery = async (id: number) => {
+    for (const payload of [
+      { action: 'prepare' },
+      { action: 'deliver', deliveryPerson: '测试配送员' },
+      { action: 'complete' },
+    ]) {
+      const res = await staff.inject({
+        method: 'POST',
+        url: `/api/canteen/orders/${id}/transition`,
+        payload,
+      })
+      assert.equal(res.statusCode, 200, res.body)
+    }
+  }
+
+  // 期望时间在未来，立即签收 => 准时。
+  const onTimeId = await createDelivery(beijingWall(120))
+  await finishDelivery(onTimeId)
+
+  // 期望时间已过，签收更晚 => 超时完成，计入异常。
+  const lateDoneId = await createDelivery(beijingWall(-120))
+  await finishDelivery(lateDoneId)
+
+  // 期望时间已过但仍待处理 => 超时在途，计入异常。
+  await createDelivery(beijingWall(-60))
+
+  // 未填期望时间的完成单不进入准时率分母。
+  const noExpectedId = await createDelivery()
+  await finishDelivery(noExpectedId)
+
+  const res = await staff.inject('/api/canteen?date=' + today)
+  assert.equal(res.statusCode, 200)
+  const stats = res.json().stats
+  assert.equal(stats.onTimeTotal, 2)
+  assert.equal(stats.onTimeCount, 1)
+  assert.equal(stats.onTimeRate, 50)
+  assert.equal(stats.exceptionCount, 2)
+})

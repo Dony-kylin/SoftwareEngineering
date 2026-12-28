@@ -48,6 +48,21 @@ function validDate(value: unknown): value is string {
 function beijingToday() {
   return new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
 }
+// 期望时间是前端按北京时间提交的 datetime-local；数据库时间戳由 CURRENT_TIMESTAMP 以 UTC 写入。
+function parseExpectedTime(value: string | null | undefined): number | null {
+  if (typeof value !== 'string' || !value.trim()) return null
+  let normalized = value.trim().replace(' ', 'T')
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(normalized)) normalized += '+08:00'
+  const ms = Date.parse(normalized)
+  return Number.isFinite(ms) ? ms : null
+}
+function parseDbTimestamp(value: string | null | undefined): number | null {
+  if (typeof value !== 'string' || !value.trim()) return null
+  let normalized = value.trim().replace(' ', 'T')
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(normalized)) normalized += 'Z'
+  const ms = Date.parse(normalized)
+  return Number.isFinite(ms) ? ms : null
+}
 function tagList(value: unknown): string[] {
   if (Array.isArray(value)) return value.map((item) => text(item, '标签', 30)).filter(Boolean)
   if (typeof value === 'string') return splitTags(value)
@@ -271,6 +286,34 @@ export function registerCanteen(app: FastifyInstance, db: DatabaseSync) {
       const total = Number(statsRow.total ?? 0)
       const cancelled = Number(statsRow.cancelled ?? 0)
       const completed = Number(statsRow.completed ?? 0)
+
+      // 履约准时率：期望时间按北京时间解析，签收/核销时间 verified_at 按 UTC 解析。
+      const fulfillmentRows = db
+        .prepare(
+          `SELECT status, expected_time AS expectedTime, verified_at AS verifiedAt
+             FROM canteen_orders
+            WHERE meal_date=? AND expected_time IS NOT NULL AND expected_time<>''`,
+        )
+        .all(date) as { status: string; expectedTime: string; verifiedAt: string | null }[]
+      let onTimeCount = 0
+      let onTimeTotal = 0
+      let exceptionCount = 0
+      const nowMs = Date.now()
+      for (const row of fulfillmentRows) {
+        const expectedMs = parseExpectedTime(row.expectedTime)
+        if (expectedMs == null) continue
+        const finishedMs = parseDbTimestamp(row.verifiedAt)
+        if (row.status === 'completed' && finishedMs != null) {
+          onTimeTotal += 1
+          if (finishedMs <= expectedMs) onTimeCount += 1
+          else exceptionCount += 1
+        } else if (row.status !== 'cancelled' && expectedMs < nowMs) {
+          // 超过期望时间仍未完成（取消单不计异常）。
+          exceptionCount += 1
+        }
+      }
+      const onTimeRate = onTimeTotal > 0 ? Math.round((onTimeCount / onTimeTotal) * 100) : null
+
       const stats: CanteenStats = {
         date,
         total,
@@ -283,6 +326,10 @@ export function registerCanteen(app: FastifyInstance, db: DatabaseSync) {
         revenueCents: Number(statsRow.revenueCents ?? 0),
         avgScore: statsRow.avgScore == null ? null : Math.round(Number(statsRow.avgScore) * 10) / 10,
         pending: Number(statsRow.pending ?? 0),
+        onTimeRate,
+        exceptionCount,
+        onTimeCount,
+        onTimeTotal,
       }
       const residentRows = db
         .prepare(

@@ -106,6 +106,14 @@ export interface CanteenStats {
   revenueCents: number
   avgScore: number | null
   pending: number
+  /** 履约准时率：有期望时间且已核销/签收的订单中，实际完成不晚于期望时间的比例；无样本为 null。 */
+  onTimeRate: number | null
+  /** 超时完成，或超过期望时间仍未完成的非取消订单数。 */
+  exceptionCount: number
+  /** 准时完成订单数。 */
+  onTimeCount: number
+  /** 纳入准时率统计的已完成订单数。 */
+  onTimeTotal: number
 }
 
 export interface CanteenAccount {

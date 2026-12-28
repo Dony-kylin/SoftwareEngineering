@@ -227,6 +227,7 @@ erDiagram
 - 支付为课程模拟余额，不接真实渠道：居民可自助充值（单笔不超过 50000 元）；下单可选 `balance` 余额支付或默认 `offline` 到店支付。余额不足在下单前返回 402 与 `INSUFFICIENT_BALANCE`，扣款在写事务内以带余额条件的 UPDATE 完成；余额支付且未退款的 pending 订单取消时，按 `amount_cents` 原路退回并写 refund 流水，`refunded=1` 防止重复退款。
 - 每次状态流转写入对应时间戳（`prepared_at`/`ready_at`/`delivered_at`/`verified_at`），居民端与食堂端据此展示履约时间线。管理端可按日期、就餐方式、状态和老人/单号筛选，按“供餐日 + 餐次 + 套餐”汇总有效份数，并将当前筛选结果导出为带 UTF-8 BOM 的 CSV。
 - 食堂管理员可代老人线下登记：`POST /api/canteen/orders` 带 `residentId`，`created_by` 记录操作账号，同样执行禁忌二次确认、限量和地址校验；居民请求中传入的 `residentId` 会被忽略，只能给本人下单。`ELD-建档年份-5 位主键` 是页面展示用档案编号，由 `residents.created_at` 年份与 id 拼接，不单独建列。
+- 履约准时率按当日订单实时计算：期望时间 `expected_time` 按北京时间解析，实际签收/核销时间 `verified_at` 为 UTC 时间戳；仅统计填写了期望时间且已完成的订单，实际完成不晚于期望时间记为准时，`onTimeRate = 准时数 / 纳入统计数`（无样本为 `null`，前端显示“—”）。超时完成、或超过期望时间仍未完成的非取消订单计入 `exceptionCount` 异常单。
 
 ## 初始数据与核对方法
 

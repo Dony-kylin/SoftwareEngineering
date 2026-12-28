@@ -600,7 +600,13 @@ async function submitStaffOrder() {
           <div><span class="bubble">单</span><div>今日订单<strong>{{ data.stats?.total ?? 0 }}</strong></div></div>
           <div><span class="bubble">堂</span><div>堂食 / 自取<strong>{{ (data.stats?.dineIn ?? 0) + (data.stats?.selfPickup ?? 0) }}</strong></div></div>
           <div><span class="bubble">配</span><div>配送上门<strong>{{ data.stats?.delivery ?? 0 }}</strong></div></div>
-          <div><span class="bubble">率</span><div>完成率<strong>{{ data.stats?.completionRate ?? 0 }}%</strong></div></div>
+          <div>
+            <span class="bubble">准</span>
+            <div>履约准时率
+              <strong>{{ data.stats?.onTimeRate == null ? '—' : data.stats.onTimeRate + '%' }}</strong>
+              <small>异常单 {{ data.stats?.exceptionCount ?? 0 }}</small>
+            </div>
+          </div>
         </section>
         <p class="canteen-revenue">
           已完成营收 <b>¥{{ yuan(data.stats?.revenueCents ?? 0) }}</b>
@@ -1151,6 +1157,7 @@ tr.row-selected { background: #eef7f2; }
 .form-actions { display: flex; justify-content: flex-end; gap: 10px; }
 .reg-empty { padding: 24px; text-align: center; color: var(--muted); display: flex; flex-direction: column; gap: 14px; align-items: center; }
 .reg-empty p { margin: 0; }
+.canteen-stats small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; font-weight: 400; }
 
 @media (max-width: 1100px) {
   .detail-grid { grid-template-columns: 1fr; }
