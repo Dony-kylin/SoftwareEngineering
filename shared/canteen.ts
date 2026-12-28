@@ -11,6 +11,8 @@ export type CanteenStatus =
   | 'completed'
   | 'cancelled'
 export type CheckResult = 'passed' | 'confirmed'
+export type PayMethod = 'offline' | 'balance'
+export type WalletTxnType = 'recharge' | 'payment' | 'refund'
 
 /** 菜单中的一个套餐（菜品与套餐在课程项目中共用一张表）。 */
 export interface Dish {
@@ -37,12 +39,24 @@ export interface CanteenConflict {
   message: string
 }
 
+/** 食堂端代登记时可选的在档老人，附带用于下单核对的健康标签。 */
+export interface CanteenResident {
+  id: number
+  name: string
+  /** 展示用档案编号，例如 ELD-2026-00001。 */
+  code: string
+  allergies: string
+  chronic: string
+}
+
 export interface CanteenOrder {
   id: number
   /** 展示用订单号，例如 MEAL-20261124-0312。 */
   orderNo: string
   residentId: number
   residentName?: string
+  /** 展示用档案编号 ELD-YYYY-序号。 */
+  residentCode?: string
   dishId: number
   dishName?: string
   dishCode?: string
@@ -66,6 +80,15 @@ export interface CanteenOrder {
   review: string
   reviewedAt: string | null
   verifiedAt: string | null
+  /** 成交金额（分）与支付/退款状态快照。 */
+  amountCents: number
+  payMethod: PayMethod
+  paid: boolean
+  refunded: boolean
+  /** 履约各环节时间戳（UTC 文本），用于进度时间线。 */
+  preparedAt: string | null
+  readyAt: string | null
+  deliveredAt: string | null
   createdAt: string
 }
 
@@ -85,20 +108,41 @@ export interface CanteenStats {
   pending: number
 }
 
+export interface CanteenAccount {
+  balanceCents: number
+}
+
+export interface CanteenTransaction {
+  id: number
+  orderId: number | null
+  type: WalletTxnType
+  amountCents: number
+  balanceAfterCents: number
+  note: string
+  createdAt: string
+}
+
 /** GET /api/canteen 按角色返回不同数据范围。 */
 export interface CanteenData {
   today: string
   dishes: Dish[]
   /** 食堂管理端：全部订单。 */
   orders?: CanteenOrder[]
+  /** 食堂管理端：可代登记的在档老人名录。 */
+  residents?: CanteenResident[]
   /** 居民端：仅本人订单。 */
   myOrders?: CanteenOrder[]
   /** 居民端：本人过敏史与慢病标签，用于页面预览。 */
   profile?: { allergies: string; chronic: string }
+  /** 居民端：模拟钱包余额与最近流水。 */
+  account?: CanteenAccount
+  transactions?: CanteenTransaction[]
   stats?: CanteenStats
 }
 
 export interface CreateOrderInput {
+  /** 食堂管理员代登记时指定老人；居民下单由后端强制取本人 id。 */
+  residentId?: number
   dishId: number
   quantity: number
   mealDate: string
@@ -109,6 +153,8 @@ export interface CreateOrderInput {
   dietRequirement: DietRequirement
   /** 命中冲突后，居民二次确认时传 true。 */
   confirm?: boolean
+  /** offline 为到店支付/记账（默认），balance 为余额即时支付。 */
+  payMethod?: PayMethod
 }
 
 export const periodNames: Record<MealPeriod, string> = {
@@ -135,6 +181,15 @@ export const statusNames: Record<CanteenStatus, string> = {
   delivering: '配送中',
   completed: '已完成',
   cancelled: '已取消',
+}
+export const payMethodNames: Record<PayMethod, string> = {
+  offline: '到店支付',
+  balance: '余额支付',
+}
+export const txnTypeNames: Record<WalletTxnType, string> = {
+  recharge: '充值',
+  payment: '消费',
+  refund: '退款',
 }
 
 /** 数据库用逗号分隔保存标签，兼容中文顿号、分号和斜杠。 */

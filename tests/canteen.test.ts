@@ -253,3 +253,176 @@ test('堂食凭取餐码核销后评价，配送单走配送与签收', async (t
   assert.equal(list.statusCode, 200)
   assert.ok(list.json().stats.completed >= 2)
 })
+
+test('模拟充值、余额支付下单与取消自动退款', async (t) => {
+  const { resident, order } = await setup(t)
+
+  const before = await resident.inject('/api/canteen')
+  assert.equal(before.statusCode, 200)
+  assert.equal(before.json().account.balanceCents, 0)
+
+  // 未充值时余额支付被拒绝，且不生成订单。
+  const insufficient = await resident.inject({
+    method: 'POST',
+    url: '/api/canteen/orders',
+    payload: order({ payMethod: 'balance' }),
+  })
+  assert.equal(insufficient.statusCode, 402, insufficient.body)
+  assert.equal(insufficient.json().code, 'INSUFFICIENT_BALANCE')
+  assert.equal((await resident.inject('/api/canteen')).json().myOrders.length, 0)
+
+  const recharge = await resident.inject({
+    method: 'POST',
+    url: '/api/canteen/wallet/recharge',
+    payload: { amountCents: 5000 },
+  })
+  assert.equal(recharge.statusCode, 201, recharge.body)
+  assert.equal(recharge.json().balanceCents, 5000)
+
+  // 2 号套餐 1800 分，余额支付后扣款并写消费流水。
+  const paid = await resident.inject({
+    method: 'POST',
+    url: '/api/canteen/orders',
+    payload: order({ payMethod: 'balance' }),
+  })
+  assert.equal(paid.statusCode, 201, paid.body)
+  assert.equal(paid.json().paid, true)
+  assert.equal(paid.json().amountCents, 1800)
+  const id = paid.json().id as number
+
+  const afterPay = await resident.inject('/api/canteen')
+  assert.equal(afterPay.json().account.balanceCents, 3200)
+  const saved = afterPay.json().myOrders.find((o: { id: number }) => o.id === id)
+  assert.equal(saved.payMethod, 'balance')
+  assert.equal(saved.paid, true)
+  assert.ok(
+    afterPay
+      .json()
+      .transactions.some((x: { type: string; amountCents: number }) => x.type === 'payment' && x.amountCents === 1800),
+  )
+
+  // 待备餐订单取消后原路退款，只退一次。
+  const cancelled = await resident.inject({
+    method: 'POST',
+    url: `/api/canteen/orders/${id}/cancel`,
+  })
+  assert.equal(cancelled.statusCode, 200, cancelled.body)
+  assert.equal(cancelled.json().refundedAmountCents, 1800)
+
+  const afterRefund = await resident.inject('/api/canteen')
+  assert.equal(afterRefund.json().account.balanceCents, 5000)
+  const refunded = afterRefund.json().myOrders.find((o: { id: number }) => o.id === id)
+  assert.equal(refunded.refunded, true)
+  assert.ok(
+    afterRefund
+      .json()
+      .transactions.some((x: { type: string; amountCents: number }) => x.type === 'refund' && x.amountCents === 1800),
+  )
+})
+
+test('备餐、出餐、配送与核销推进时记录履约时间戳', async (t) => {
+  const { staff, resident, order } = await setup(t)
+
+  const dineIn = await resident.inject({
+    method: 'POST',
+    url: '/api/canteen/orders',
+    payload: order({ dishId: 2 }),
+  })
+  const dineId = dineIn.json().id as number
+  const pickupCode = dineIn.json().pickupCode as string
+
+  await staff.inject({
+    method: 'POST',
+    url: `/api/canteen/orders/${dineId}/transition`,
+    payload: { action: 'prepare' },
+  })
+  let staffList = await staff.inject('/api/canteen')
+  let dine = staffList.json().orders.find((o: { id: number }) => o.id === dineId)
+  assert.ok(dine.preparedAt, '备餐时间应被记录')
+
+  await staff.inject({
+    method: 'POST',
+    url: `/api/canteen/orders/${dineId}/transition`,
+    payload: { action: 'ready' },
+  })
+  await staff.inject({
+    method: 'POST',
+    url: `/api/canteen/orders/${dineId}/transition`,
+    payload: { action: 'complete', pickupCode },
+  })
+  staffList = await staff.inject('/api/canteen')
+  dine = staffList.json().orders.find((o: { id: number }) => o.id === dineId)
+  assert.ok(dine.readyAt, '出餐时间应被记录')
+  assert.ok(dine.verifiedAt, '核销时间应被记录')
+
+  const delivery = await resident.inject({
+    method: 'POST',
+    url: '/api/canteen/orders',
+    payload: order({ dineType: 'delivery', address: '幸福社区 3 栋 2 单元 501' }),
+  })
+  const deliveryId = delivery.json().id as number
+  await staff.inject({
+    method: 'POST',
+    url: `/api/canteen/orders/${deliveryId}/transition`,
+    payload: { action: 'prepare' },
+  })
+  await staff.inject({
+    method: 'POST',
+    url: `/api/canteen/orders/${deliveryId}/transition`,
+    payload: { action: 'deliver', deliveryPerson: '赵强' },
+  })
+  staffList = await staff.inject('/api/canteen')
+  const delivered = staffList.json().orders.find((o: { id: number }) => o.id === deliveryId)
+  assert.ok(delivered.deliveredAt, '配送时间应被记录')
+})
+
+test('食堂管理员可代老人登记，居民请求中的 residentId 被忽略', async (t) => {
+  const { staff, resident, order } = await setup(t)
+
+  const directory = await staff.inject('/api/canteen')
+  assert.equal(directory.statusCode, 200)
+  const elder = directory.json().residents.find((r: { id: number }) => r.id === 1)
+  assert.ok(elder, '管理员应能看到在档老人名录')
+  assert.match(elder.code, /^ELD-\d{4}-00001$/)
+
+  const missing = await staff.inject({
+    method: 'POST',
+    url: '/api/canteen/orders',
+    payload: order({}),
+  })
+  assert.equal(missing.statusCode, 400)
+
+  const unknown = await staff.inject({
+    method: 'POST',
+    url: '/api/canteen/orders',
+    payload: order({ residentId: 999 }),
+  })
+  assert.equal(unknown.statusCode, 404)
+
+  const created = await staff.inject({
+    method: 'POST',
+    url: '/api/canteen/orders',
+    payload: order({ residentId: 1, dineType: 'delivery', address: '代登记地址 1 号' }),
+  })
+  assert.equal(created.statusCode, 201, created.body)
+  const id = created.json().id as number
+
+  const list = await staff.inject('/api/canteen')
+  const saved = list.json().orders.find((o: { id: number }) => o.id === id)
+  assert.equal(saved.residentId, 1)
+  assert.match(saved.residentCode, /^ELD-\d{4}-00001$/)
+  assert.equal(saved.address, '代登记地址 1 号')
+
+  // 居民即使伪造 residentId，也只能给本人下单（本人为 1，且不会因 999 报老人不存在）。
+  const spoof = await resident.inject({
+    method: 'POST',
+    url: '/api/canteen/orders',
+    payload: order({ residentId: 999 }),
+  })
+  assert.equal(spoof.statusCode, 201, spoof.body)
+  const mine = await resident.inject('/api/canteen')
+  assert.ok(
+    mine.json().myOrders.every((o: { residentId: number }) => o.residentId === 1),
+    '居民订单必须全部属于本人',
+  )
+})

@@ -12,6 +12,7 @@ export const migrations = [
   '006-care.sql',
   '007-care-roles.sql',
   '008-canteen.sql',
+  '009-canteen-wallet.sql',
 ]
 
 /** 打开本地数据库并补齐缺失的迁移。传入 :memory: 可创建独立的内存测试库。 */

@@ -9,11 +9,14 @@ import {
   type CanteenOrder,
   type CanteenStats,
   type CanteenStatus,
+  type CanteenTransaction,
   type CheckResult,
   type DineType,
   type Dish,
   type DietRequirement,
   type MealPeriod,
+  type PayMethod,
+  type WalletTxnType,
 } from '../../shared/canteen.ts'
 
 function check(condition: unknown, message: string, statusCode = 400): asserts condition {
@@ -54,6 +57,9 @@ function tagList(value: unknown): string[] {
 const PERIODS = ['breakfast', 'lunch', 'dinner'] as const
 const DINE_TYPES = ['dine_in', 'self_pickup', 'delivery'] as const
 const DIETS = ['regular', 'low_salt', 'low_sugar', 'soft', 'liquid'] as const
+const PAY_METHODS = ['offline', 'balance'] as const
+// 模拟充值单笔上限 5 万元，防止误输入超大金额。
+const MAX_RECHARGE_CENTS = 5_000_000
 const TRANSITIONS: Record<string, { from: CanteenStatus[]; to: CanteenStatus; deliveryOnly?: boolean }> = {
   prepare: { from: ['pending'], to: 'preparing' },
   ready: { from: ['preparing'], to: 'ready' },
@@ -78,6 +84,7 @@ interface OrderRow {
   order_no: string
   resident_id: number
   resident_name: string | null
+  resident_created_at: string | null
   dish_id: number
   dish_name: string | null
   dish_code: string | null
@@ -99,6 +106,23 @@ interface OrderRow {
   review: string
   reviewed_at: string | null
   verified_at: string | null
+  amount_cents: number
+  pay_method: PayMethod
+  paid: number
+  refunded: number
+  prepared_at: string | null
+  ready_at: string | null
+  delivered_at: string | null
+  created_at: string
+}
+interface TxnRow {
+  id: number
+  resident_id: number
+  order_id: number | null
+  type: WalletTxnType
+  amount_cents: number
+  balance_after_cents: number
+  note: string
   created_at: string
 }
 
@@ -130,6 +154,7 @@ function mapOrder(row: OrderRow): CanteenOrder {
     orderNo: row.order_no,
     residentId: row.resident_id,
     residentName: row.resident_name ?? undefined,
+    residentCode: formatResidentCode(row.resident_id, row.resident_created_at),
     dishId: row.dish_id,
     dishName: row.dish_name ?? undefined,
     dishCode: row.dish_code ?? undefined,
@@ -151,11 +176,36 @@ function mapOrder(row: OrderRow): CanteenOrder {
     review: row.review,
     reviewedAt: row.reviewed_at,
     verifiedAt: row.verified_at,
+    amountCents: row.amount_cents,
+    payMethod: row.pay_method,
+    paid: row.paid === 1,
+    refunded: row.refunded === 1,
+    preparedAt: row.prepared_at,
+    readyAt: row.ready_at,
+    deliveredAt: row.delivered_at,
+    createdAt: row.created_at,
+  }
+}
+function mapTransaction(row: TxnRow): CanteenTransaction {
+  return {
+    id: row.id,
+    orderId: row.order_id,
+    type: row.type,
+    amountCents: row.amount_cents,
+    balanceAfterCents: row.balance_after_cents,
+    note: row.note,
     createdAt: row.created_at,
   }
 }
 
-const orderSelect = `SELECT o.*, r.name AS resident_name, d.name AS dish_name, d.code AS dish_code, d.contents
+/** 展示用老人档案编号：ELD-建档年份-5 位序号；居民表无独立编号列，按主键与建档时间生成。 */
+function formatResidentCode(id: number, createdAt: string | null | undefined): string {
+  const year = createdAt && /^\d{4}/.test(createdAt) ? createdAt.slice(0, 4) : '2026'
+  return `ELD-${year}-${String(id).padStart(5, '0')}`
+}
+
+const orderSelect = `SELECT o.*, r.name AS resident_name, r.created_at AS resident_created_at,
+    d.name AS dish_name, d.code AS dish_code, d.contents
   FROM canteen_orders o
   JOIN residents r ON r.id = o.resident_id
   JOIN canteen_dishes d ON d.id = o.dish_id`
@@ -211,7 +261,7 @@ export function registerCanteen(app: FastifyInstance, db: DatabaseSync) {
              sum(o.dine_type='delivery') AS delivery,
              sum(o.status='completed') AS completed,
              sum(o.status='cancelled') AS cancelled,
-             sum(CASE WHEN o.status='completed' THEN o.quantity*d.price_cents ELSE 0 END) AS revenueCents,
+             sum(CASE WHEN o.status='completed' THEN o.amount_cents ELSE 0 END) AS revenueCents,
              avg(CASE WHEN o.score IS NOT NULL THEN o.score END) AS avgScore,
              sum(o.status IN ('pending','preparing','ready','delivering')) AS pending
            FROM canteen_orders o JOIN canteen_dishes d ON d.id=o.dish_id
@@ -234,7 +284,31 @@ export function registerCanteen(app: FastifyInstance, db: DatabaseSync) {
         avgScore: statsRow.avgScore == null ? null : Math.round(Number(statsRow.avgScore) * 10) / 10,
         pending: Number(statsRow.pending ?? 0),
       }
-      return { today, dishes, orders, stats }
+      const residentRows = db
+        .prepare(
+          `SELECT r.id, r.name, r.created_at,
+                  coalesce(m.allergies, '') AS allergies,
+                  coalesce(m.chronic, '') AS chronic
+             FROM residents r
+             LEFT JOIN med_profiles m ON m.resident_id = r.id
+            WHERE r.status = 'approved'
+            ORDER BY r.id`,
+        )
+        .all() as unknown as {
+        id: number
+        name: string
+        created_at: string
+        allergies: string
+        chronic: string
+      }[]
+      const residents = residentRows.map((r) => ({
+        id: r.id,
+        name: r.name,
+        code: formatResidentCode(r.id, r.created_at),
+        allergies: r.allergies,
+        chronic: r.chronic,
+      }))
+      return { today, dishes, orders, stats, residents }
     }
 
     check(viewer.role === 'resident' && viewer.residentId, '当前账号没有食堂订餐范围', 403)
@@ -253,13 +327,62 @@ export function registerCanteen(app: FastifyInstance, db: DatabaseSync) {
          FROM med_profiles WHERE resident_id=?`,
       )
       .get(residentId) as { allergies: string; chronic: string } | undefined
+    const accountRow = db
+      .prepare('SELECT balance_cents FROM canteen_accounts WHERE resident_id=?')
+      .get(residentId) as { balance_cents: number } | undefined
+    const transactions = (
+      db
+        .prepare(
+          'SELECT * FROM canteen_transactions WHERE resident_id=? ORDER BY id DESC LIMIT 50',
+        )
+        .all(residentId) as unknown as TxnRow[]
+    ).map(mapTransaction)
     return {
       today,
       dishes,
       myOrders,
       profile: profile ?? { allergies: '', chronic: '' },
+      account: { balanceCents: Number(accountRow?.balance_cents ?? 0) },
+      transactions,
     }
   })
+
+  // 居民模拟充值。课程演示不接真实支付，仅在食堂钱包内记录余额与流水。
+  app.post(prefix + '/wallet/recharge', access('signedIn'), (req, reply) =>
+    transaction(() => {
+      const viewer = req.viewer!
+      check(viewer.role === 'resident' && viewer.residentId, '请使用居民账号充值', 403)
+      const residentId = viewer.residentId
+      const input = body(req.body)
+      const amountCents = input.amountCents
+      check(
+        typeof amountCents === 'number' &&
+          Number.isSafeInteger(amountCents) &&
+          amountCents > 0 &&
+          amountCents <= MAX_RECHARGE_CENTS,
+        '充值金额应为 1 至 50000 元之间的整数（分）',
+      )
+      db.prepare(
+        `INSERT INTO canteen_accounts(resident_id, balance_cents) VALUES(?, 0)
+         ON CONFLICT(resident_id) DO NOTHING`,
+      ).run(residentId)
+      db.prepare(
+        `UPDATE canteen_accounts
+         SET balance_cents=balance_cents+?, updated_at=CURRENT_TIMESTAMP
+         WHERE resident_id=?`,
+      ).run(amountCents, residentId)
+      const after = db
+        .prepare('SELECT balance_cents FROM canteen_accounts WHERE resident_id=?')
+        .get(residentId) as { balance_cents: number }
+      db.prepare(
+        `INSERT INTO canteen_transactions
+           (resident_id, order_id, type, amount_cents, balance_after_cents, note)
+         VALUES (?, NULL, 'recharge', ?, ?, '模拟充值')`,
+      ).run(residentId, amountCents, after.balance_cents)
+      reply.code(201)
+      return { balanceCents: after.balance_cents }
+    }),
+  )
 
   // 菜单发布：新增套餐。
   app.post(prefix + '/dishes', access('canteen'), (req, reply) => {
@@ -344,12 +467,24 @@ export function registerCanteen(app: FastifyInstance, db: DatabaseSync) {
     return { id }
   })
 
-  // 居民下单。命中禁忌且未确认时返回 409 和结构化提示，确认后才允许提交。
+  // 居民本人下单，或食堂管理员代老人登记。命中禁忌且未确认时返回 409，确认后才允许提交。
   app.post(prefix + '/orders', access('signedIn'), (req, reply) => {
     const viewer = req.viewer!
-    check(viewer.role === 'resident' && viewer.residentId, '请使用居民账号下单', 403)
-    const residentId = viewer.residentId
     const input = body(req.body)
+    // 食堂权限可代登记并必须指定老人；居民只能给本人下单，忽略请求里的 residentId。
+    const staffOrder = viewer.permissions.includes('canteen')
+    let residentId: number
+    if (staffOrder) {
+      residentId = positive(input.residentId, '订餐老人')
+      check(
+        db.prepare('SELECT id FROM residents WHERE id=?').get(residentId),
+        '订餐老人不存在或未入档',
+        404,
+      )
+    } else {
+      check(viewer.role === 'resident' && viewer.residentId, '请使用居民账号下单', 403)
+      residentId = viewer.residentId
+    }
     const dishId = positive(input.dishId, '套餐')
     const quantity = input.quantity ?? 1
     check(
@@ -362,9 +497,11 @@ export function registerCanteen(app: FastifyInstance, db: DatabaseSync) {
     const dineType = oneOf(input.dineType, DINE_TYPES, '就餐方式')
     const dietRequirement = oneOf(input.dietRequirement ?? 'regular', DIETS, '膳食要求')
     const expectedTime = text(input.expectedTime, '期望时间', 20)
+    const payMethod = oneOf(input.payMethod ?? 'offline', PAY_METHODS, '支付方式')
 
     const dish = getDish(dishId, true)
     check(splitTags(dish.periods).includes(period), '该套餐在所选餐次不供应', 409)
+    const amountCents = quantity * dish.price_cents
 
     const profile = db
       .prepare(
@@ -380,6 +517,20 @@ export function registerCanteen(app: FastifyInstance, db: DatabaseSync) {
         message: '存在膳食禁忌冲突，请确认后再提交',
         conflicts,
       })
+    }
+
+    // 余额不足在进入写事务前给出明确提示；事务内仍有条件扣款防止并发超支。
+    if (payMethod === 'balance') {
+      const account = db
+        .prepare('SELECT balance_cents FROM canteen_accounts WHERE resident_id=?')
+        .get(residentId) as { balance_cents: number } | undefined
+      if (!account || account.balance_cents < amountCents) {
+        return reply.code(402).send({
+          statusCode: 402,
+          code: 'INSUFFICIENT_BALANCE',
+          message: '食堂余额不足，请先充值或选择到店支付',
+        })
+      }
     }
 
     return transaction(() => {
@@ -413,12 +564,35 @@ export function registerCanteen(app: FastifyInstance, db: DatabaseSync) {
       const pickupCode = String(randomInt(100000, 1000000))
       const checkResult: CheckResult = conflicts.length > 0 ? 'confirmed' : 'passed'
 
+      let paid = 0
+      let balanceAfterCents: number | null = null
+      if (payMethod === 'balance') {
+        db.prepare(
+          `INSERT INTO canteen_accounts(resident_id, balance_cents) VALUES(?, 0)
+           ON CONFLICT(resident_id) DO NOTHING`,
+        ).run(residentId)
+        const deduct = db
+          .prepare(
+            `UPDATE canteen_accounts
+             SET balance_cents=balance_cents-?, updated_at=CURRENT_TIMESTAMP
+             WHERE resident_id=? AND balance_cents>=?`,
+          )
+          .run(amountCents, residentId, amountCents)
+        check(deduct.changes === 1, '余额扣款失败或余额不足，请重试', 409)
+        const after = db
+          .prepare('SELECT balance_cents FROM canteen_accounts WHERE resident_id=?')
+          .get(residentId) as { balance_cents: number }
+        balanceAfterCents = after.balance_cents
+        paid = 1
+      }
+
       const result = db
         .prepare(
           `INSERT INTO canteen_orders
            (order_no,resident_id,dish_id,quantity,meal_date,period,dine_type,address,expected_time,
-            diet_requirement,conflict_warnings,check_result,confirmed,pickup_code,created_by)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+            diet_requirement,conflict_warnings,check_result,confirmed,pickup_code,created_by,
+            amount_cents,pay_method,paid)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         )
         .run(
           orderNo,
@@ -436,10 +610,22 @@ export function registerCanteen(app: FastifyInstance, db: DatabaseSync) {
           conflicts.length > 0 ? 1 : 0,
           pickupCode,
           viewer.id,
+          amountCents,
+          payMethod,
+          paid,
         )
       const id = Number(result.lastInsertRowid)
+
+      if (payMethod === 'balance' && balanceAfterCents !== null) {
+        db.prepare(
+          `INSERT INTO canteen_transactions
+             (resident_id, order_id, type, amount_cents, balance_after_cents, note)
+           VALUES (?, ?, 'payment', ?, ?, '食堂订餐支付')`,
+        ).run(residentId, id, amountCents, balanceAfterCents)
+      }
+
       reply.code(201)
-      return { id, orderNo, pickupCode, checkResult, conflicts }
+      return { id, orderNo, pickupCode, checkResult, conflicts, amountCents, paid: paid === 1 }
     })
   })
 
@@ -457,7 +643,31 @@ export function registerCanteen(app: FastifyInstance, db: DatabaseSync) {
         db.prepare(
           "UPDATE canteen_orders SET status='cancelled', cancelled_at=CURRENT_TIMESTAMP WHERE id=?",
         ).run(id)
-        return { id }
+
+        // 余额支付且尚未退款的订单，在取消时原路退回食堂钱包。
+        let refundedAmountCents = 0
+        if (order.paid === 1 && order.refunded === 0) {
+          db.prepare(
+            `INSERT INTO canteen_accounts(resident_id, balance_cents) VALUES(?, 0)
+             ON CONFLICT(resident_id) DO NOTHING`,
+          ).run(order.resident_id)
+          db.prepare(
+            `UPDATE canteen_accounts
+             SET balance_cents=balance_cents+?, updated_at=CURRENT_TIMESTAMP
+             WHERE resident_id=?`,
+          ).run(order.amount_cents, order.resident_id)
+          const after = db
+            .prepare('SELECT balance_cents FROM canteen_accounts WHERE resident_id=?')
+            .get(order.resident_id) as { balance_cents: number }
+          db.prepare(
+            `INSERT INTO canteen_transactions
+               (resident_id, order_id, type, amount_cents, balance_after_cents, note)
+             VALUES (?, ?, 'refund', ?, ?, '取消订单自动退款')`,
+          ).run(order.resident_id, id, order.amount_cents, after.balance_cents)
+          db.prepare('UPDATE canteen_orders SET refunded=1 WHERE id=?').run(id)
+          refundedAmountCents = order.amount_cents
+        }
+        return { id, refundedAmountCents }
       }),
   )
 
@@ -526,13 +736,22 @@ export function registerCanteen(app: FastifyInstance, db: DatabaseSync) {
               : action === 'deliver'
                 ? 'delivering'
                 : 'completed'
+        // 每个履约动作记录对应时间戳，完成动作记录核销/签收时间。
+        const timestampColumn =
+          action === 'prepare'
+            ? 'prepared_at'
+            : action === 'ready'
+              ? 'ready_at'
+              : action === 'deliver'
+                ? 'delivered_at'
+                : 'verified_at'
         db.prepare(
           `UPDATE canteen_orders
            SET status=?,
                delivery_person=CASE WHEN ?<>'' THEN ? ELSE delivery_person END,
-               verified_at=CASE WHEN ?='completed' THEN CURRENT_TIMESTAMP ELSE verified_at END
+               ${timestampColumn}=CURRENT_TIMESTAMP
            WHERE id=?`,
-        ).run(nextStatus, deliveryPerson, deliveryPerson, nextStatus, id)
+        ).run(nextStatus, deliveryPerson, deliveryPerson, id)
         return { id, status: nextStatus }
       }),
   )
