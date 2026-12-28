@@ -29,6 +29,7 @@ import careNurse from './modules/care/nurse.ts'
 import CareNurse from './modules/care/CareNurse.vue'
 import family from './modules/family/index.ts'
 import canteen from './modules/canteen/index.ts'
+import Canteen from './modules/canteen/Canteen.vue'
 
 const props = defineProps<{ viewer: Viewer }>()
 const emit = defineEmits<{ logout: [] }>()
@@ -45,8 +46,14 @@ const services = [
   { ...family, permission: 'family' },
   { ...canteen, permission: 'canteen' },
 ] as const
+// 食堂同时面向食堂管理员（canteen 权限）和订餐居民（resident 角色）；
+// 颐养另有居民自助端与护理员端，按角色追加。
 const available = [
-  ...services.filter((item) => can(item.permission)),
+  ...services.filter(
+    (item) =>
+      can(item.permission) ||
+      (item.title === canteen.title && props.viewer.role === 'resident'),
+  ),
   ...(props.viewer.role === 'resident' ? [{ ...careSelf }] : []),
   ...(props.viewer.role === 'nurse' ? [{ ...careNurse }] : []),
 ]
@@ -191,6 +198,7 @@ onMounted(refresh)
           :directory="data"
           @profile-saved="refresh"
         />
+        <Canteen v-else-if="current === canteen.title" :viewer="viewer" />
         <Care v-else-if="current === care.title" :directory="data" />
         <CareSelf v-else-if="current === careSelf.title" />
         <CareNurse v-else-if="current === careNurse.title" :directory="data" />

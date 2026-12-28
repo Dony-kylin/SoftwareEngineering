@@ -1,6 +1,6 @@
 # 智慧社区数据库设计与变更记录
 
-**当前数据库版本为 7，最后核对日期为 2026-12-27。** 本文记录已实现的结构。讨论中的设计放在「待定设计」，完成迁移和验证后再写入数据字典与变更记录。
+**当前数据库版本为 9，最后核对日期为 2026-12-28。** 本文记录已实现的结构。讨论中的设计放在「待定设计」，完成迁移和验证后再写入数据字典与变更记录。
 
 ## 版本记录
 
@@ -8,6 +8,8 @@
 
 | 版本 | 日期 | 变更内容与原因 | 对已有数据的影响 | 迁移脚本 |
 | --- | --- | --- | --- | --- |
+| 8 → 9 | 2026-12-28 | 食堂新增模拟钱包账户与收支流水 2 张表；订单增加成交金额、支付/退款状态和履约时间戳 | 旧订单按“数量 × 套餐现价”回填金额，默认到店支付且未退款；不改动居民、医疗、颐养和账号数据，钱包与流水初始为空 | [009-canteen-wallet.sql](../server/migrations/009-canteen-wallet.sql) |
+| 7 → 8 | 2026-12-28 | 新增社区食堂菜单与订单 2 张表，支持供餐限量、膳食禁忌核对快照、备餐配送、取餐核销与评价 | 不改动既有居民、医疗、颐养和账号数据；新增 4 个虚构套餐，初始订单为空 | [008-canteen.sql](../server/migrations/008-canteen.sql) |
 | 6 → 7 | 2026-12-27 | 新增 `careRecord` 权限和 `nurse` 角色，照护员只读在住记录并追加照护记录 | 既有账号、角色和业务数据不变；`admin`、`care` 同步获得 `careRecord` | [007-care-roles.sql](../server/migrations/007-care-roles.sql) |
 | 5 → 6 | 2026-12-27 | 颐养中心床位、入住申请和照护记录，共新增 3 张表 | 旧居民、医疗和账号数据不变，新库写入 12 张虚构床位 | [006-care.sql](../server/migrations/006-care.sql) |
 | 4 → 5 | 2026-12-25 | 统一登录、账户管理、角色授权和会话，共新增 6 张表 | 旧档案和医疗记录不变，首次启动创建管理员，居民档案不会自动生成账号 | [005-access.sql](../server/migrations/005-access.sql) |
@@ -20,7 +22,7 @@
 
 项目使用 SQLite，默认文件为 `data/community.sqlite`，可用 `DB_PATH` 修改。每名成员维护自己的本地数据。Git 共享迁移脚本和本文档。
 
-[数据库初始化代码](../server/database.ts) 开启外键检查，在事务中读取 `PRAGMA user_version` 并按 `migrations` 数组顺序执行剩余脚本。空库依次执行 001 至 007，旧库从下一版本开始执行，例如版本 5 只执行 006 和 007，版本 6 只执行 007。版本 7 跳过升级。遇到未知版本拒绝启动。新增脚本还需追加到数组末尾。
+[数据库初始化代码](../server/database.ts) 开启外键检查，在事务中读取 `PRAGMA user_version` 并按 `migrations` 数组顺序执行剩余脚本。空库依次执行 001 至 009，旧库从下一版本开始执行，例如版本 7 依次执行 008、009，版本 8 只执行 009。版本 9 跳过升级。遇到未知版本拒绝启动。新增脚本还需追加到数组末尾。
 
 脚本失败时，未提交的事务会随连接关闭而回滚。升级前先停服并备份，旧分支使用单独的 DB_PATH。不要手工降低版本号。若多个分支使用同一迁移编号，合并前比对脚本和实际表结构，协调编号和各自的升级路径。
 
@@ -57,6 +59,11 @@ erDiagram
     care_beds |o--o| residents : "当前入住"
     care_beds ||--o{ care_applications : "分配"
     care_applications ||--o{ care_records : "照护"
+    residents ||--o{ canteen_orders : "订餐"
+    canteen_dishes ||--o{ canteen_orders : "对应套餐"
+    residents ||--o| canteen_accounts : "食堂钱包"
+    residents ||--o{ canteen_transactions : "收支流水"
+    canteen_orders ||--o{ canteen_transactions : "支付退款"
     houses {
         INTEGER id PK
         TEXT address UK
@@ -90,7 +97,7 @@ erDiagram
 
 ## 数据字典
 
-所有业务表均使用 SQLite 的 `STRICT` 模式，当前共 18 张表。名为 `id` 的列都是整数主键，插入时省略该字段由数据库分配编号。页面中的 `R0001` 等格式仅供展示。
+所有业务表均使用 SQLite 的 `STRICT` 模式，当前共 22 张表。名为 `id` 的列都是整数主键，插入时省略该字段由数据库分配编号。页面中的 `R0001` 等格式仅供展示。
 
 ### 住宅表 `houses`
 
@@ -203,9 +210,28 @@ erDiagram
 - 颐养中心只读取居民档案的姓名和出生日期，以及健康档案的既往史、过敏史和慢病标签；不读取联系方式、证件、住址和接种禁忌。
 - 页面中的床位编号 `B-001` 由主键补零展示，申请编号 `BED-2026-0001` 由提交年份和主键生成，都不单独存表。
 
+### 社区食堂表（版本 8 起，钱包与履约字段为版本 9）
+
+| 表 | 主键、外键 | 其他字段、默认值与约束 |
+| --- | --- | --- |
+| `canteen_dishes` 套餐目录 | `id` I 主键，`code` T 套餐编号唯一 | `name` T 名称，`periods` T 适用餐次（breakfast/lunch/dinner 逗号分隔），`price_cents` I 非负价格（分），`contents` T 套餐内容，`diet_tags` T 适合膳食（regular/low_salt/low_sugar/soft/liquid），`allergen_keywords` T 过敏原关键词，`chronic_warnings` T 慢病提示词，`daily_limit` I 每日上限 > 0，`active` I 上架标记 0/1，`created_at` T 默认当前时间 |
+| `canteen_orders` 订餐订单 | `id` I 主键，`order_no` T 单号唯一（`MEAL-YYYYMMDD-XXXX`）。`resident_id` I 引用居民，`dish_id` I 引用套餐，`created_by` I 可空引用操作账号 | `quantity` I 为 1 至 20，`meal_date` T 供餐日期，`period`、`dine_type`、`diet_requirement` 均为带 CHECK 的枚举文本；`address`、`expected_time` 为配送地址与期望时间；`conflict_warnings` T 保存命中提示 JSON 数组，`check_result` T 为 passed/confirmed，`confirmed` I 为二次确认标记；`status` T 为 pending/preparing/ready/delivering/completed/cancelled；`pickup_code` T 取餐码，`delivery_person` T 配送员；`score` I 为 1 至 5 或空，`review` T 评价，`reviewed_at`、`verified_at`、`cancelled_at` 为可空时间戳；`amount_cents` I 为下单时成交金额快照（分），`pay_method` T 为 offline/balance，`paid`、`refunded` I 为支付与退款标记；`prepared_at`、`ready_at`、`delivered_at` 为备餐、出餐、配送时间戳，`created_at` T 默认当前时间 |
+| `canteen_accounts` 食堂钱包（版本 9） | `resident_id` I 主键并引用居民 | `balance_cents` I 非负余额（分），`created_at`、`updated_at` T 默认当前时间。居民首次充值或支付时自动开户 |
+| `canteen_transactions` 食堂收支流水（版本 9） | `id` I 主键，`resident_id` I 引用居民，`order_id` I 可空引用订单 | `type` T 为 recharge/payment/refund，`amount_cents` I 为正数金额（分），`balance_after_cents` I 为入账后余额，`note` T 摘要，`created_at` T 默认当前时间；索引 `(resident_id, id DESC)` |
+
+**约束和业务规则**
+
+- 索引 `canteen_orders_resident(resident_id, id DESC)` 支持“我的订单”，`canteen_orders_day(meal_date, status)` 支持按供餐日统计与备餐列表。
+- 下单时服务端只读 `med_profiles.allergies` 与 `med_profiles.chronic`，用[食堂共享规则](../shared/canteen.ts)匹配套餐关键词；命中冲突且未确认时返回 409 与 `CONFLICT_NEED_CONFIRM`，确认后把提示快照和 `confirmed=1` 写入订单。食堂端不返回完整病史。
+- 每日上限按“套餐 + 供餐日 + 餐次”汇总未取消订单数量，在写事务内校验。堂食/自取按 pending→preparing→ready→completed 流转，完成时校验取餐码；配送单增加 delivering 状态并以签收完成。仅 pending 订单可由居民取消，完成后每单可评价一次。
+- 支付为课程模拟余额，不接真实渠道：居民可自助充值（单笔不超过 50000 元）；下单可选 `balance` 余额支付或默认 `offline` 到店支付。余额不足在下单前返回 402 与 `INSUFFICIENT_BALANCE`，扣款在写事务内以带余额条件的 UPDATE 完成；余额支付且未退款的 pending 订单取消时，按 `amount_cents` 原路退回并写 refund 流水，`refunded=1` 防止重复退款。
+- 每次状态流转写入对应时间戳（`prepared_at`/`ready_at`/`delivered_at`/`verified_at`），居民端与食堂端据此展示履约时间线。管理端可按日期、就餐方式、状态和老人/单号筛选，按“供餐日 + 餐次 + 套餐”汇总有效份数，并将当前筛选结果导出为带 UTF-8 BOM 的 CSV。
+- 食堂管理员可代老人线下登记：`POST /api/canteen/orders` 带 `residentId`，`created_by` 记录操作账号，同样执行禁忌二次确认、限量和地址校验；居民请求中传入的 `residentId` 会被忽略，只能给本人下单。`ELD-建档年份-5 位主键` 是页面展示用档案编号，由 `residents.created_at` 年份与 id 拼接，不单独建列。
+- 履约准时率按当日订单实时计算：期望时间 `expected_time` 按北京时间解析，实际签收/核销时间 `verified_at` 为 UTC 时间戳；仅统计填写了期望时间且已完成的订单，实际完成不晚于期望时间记为准时，`onTimeRate = 准时数 / 纳入统计数`（无样本为 `null`，前端显示“—”）。超时完成、或超过期望时间仍未完成的非取消订单计入 `exceptionCount` 异常单。
+
 ## 初始数据与核对方法
 
-全新数据库包含 12 套住宅、3 位医生、10 位居民。其中 8 位已入档，2 位待审核。另有 3 种示例药品、2 种示例疫苗、12 张颐养床位（其中 1 张维修），初始预约、病历、床位申请和照护记录为空。后续业务操作会改变这些数量。可在 SQLite 查询工具中执行以下只读检查。
+全新数据库包含 12 套住宅、3 位医生、10 位居民。其中 8 位已入档，2 位待审核。另有 3 种示例药品、2 种示例疫苗、12 张颐养床位（其中 1 张维修）、4 个食堂示例套餐，初始预约、病历、床位申请、照护记录、食堂订单、钱包账户与收支流水均为空。后续业务操作会改变这些数量。可在 SQLite 查询工具中执行以下只读检查。
 
 ```sql
 PRAGMA user_version;
@@ -224,9 +250,13 @@ SELECT COUNT(*) AS visits FROM med_visits;
 SELECT COUNT(*) AS beds FROM care_beds;
 SELECT COUNT(*) AS care_applications FROM care_applications;
 SELECT COUNT(*) AS care_records FROM care_records;
+SELECT COUNT(*) AS dishes FROM canteen_dishes;
+SELECT COUNT(*) AS canteen_orders FROM canteen_orders;
+SELECT COUNT(*) AS canteen_accounts FROM canteen_accounts;
+SELECT COUNT(*) AS canteen_transactions FROM canteen_transactions;
 ```
 
-当前预期版本为 7。首次创建管理员前账户数为 0，角色数为 9，权限数为 10，新库的 `bound_identities` 为 0，`beds` 为 12，床位申请和照护记录为 0。[权限测试](../tests/access.test.ts)验证注册审核、会话撤销、角色与数据范围。[身份证测试](../tests/identity.test.ts)覆盖版本 3 升级、补录、加密查重和密钥检查。外键检查应返回零行。[基础库升级测试](../tests/community-v3.test.ts)验证版本 2 迁移、家庭关联、资料遮蔽与医疗联动。[医疗测试](../tests/medical.test.ts)验证版本 1 起步的升级过程、重启库存与业务约束。[颐养床位测试](../tests/care.test.ts)验证版本 5 升级、申请评估、床位重复分配、转床退住和权限范围。
+当前预期版本为 9。首次创建管理员前账户数为 0，角色数为 9，权限数为 10，新库的 `bound_identities` 为 0，`beds` 为 12，床位申请和照护记录为 0，食堂套餐数为 4、订单、钱包账户与流水均为 0。[权限测试](../tests/access.test.ts)验证注册审核、会话撤销、角色与数据范围。[身份证测试](../tests/identity.test.ts)覆盖版本 3 升级、补录、加密查重和密钥检查。外键检查应返回零行。[基础库升级测试](../tests/community-v3.test.ts)验证版本 2 迁移、家庭关联、资料遮蔽与医疗联动。[医疗测试](../tests/medical.test.ts)验证版本 1 起步的升级过程、重启库存与业务约束。[颐养床位测试](../tests/care.test.ts)验证版本 5 升级、申请评估、床位重复分配、转床退住和权限范围。[食堂测试](../tests/canteen.test.ts)验证禁忌二次确认、每日限量、取消规则、取餐核销、配送签收、评价、充值余额支付与取消退款、履约时间戳、管理员代登记与居民身份限定。
 
 ## 待定设计
 
@@ -238,7 +268,7 @@ SELECT COUNT(*) AS care_records FROM care_records;
 | 社区医疗 | 哪些健康档案字段供家庭医生和食堂查询？ |
 | 颐养床位 | 护理等级与 ADL 评分的量化对应、外部养老服务器同步如何设计？ |
 | 家庭医生 | 签约、随访和解约记录如何关联居民与医生？ |
-| 社区食堂 | 如何记录订餐时的禁忌核对结果，并限制可见的健康信息？ |
+| 社区食堂 | 版本 9 已实现禁忌确认、模拟充值与余额支付/退款、履约时间线、备餐汇总、筛选与 CSV 导出；配送照片、线下代订签字、真实支付渠道与复杂图表待后续迭代。 |
 
 ## 后续更新方法
 
