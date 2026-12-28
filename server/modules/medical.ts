@@ -2,6 +2,7 @@ import { access } from '../access.ts'
 import type { FastifyInstance } from 'fastify'
 import type { DatabaseSync } from 'node:sqlite'
 import { capacity, periods, type Period } from '../../shared/medical.ts'
+import { transaction as runTransaction } from '../sql.ts'
 
 /** 失败时将 HTTP 状态码交给 Fastify，成功时 asserts 让 TypeScript 缩小后续变量的类型范围。 */
 function check(condition: unknown, message: string, statusCode = 400): asserts condition {
@@ -21,6 +22,8 @@ function positive(value: unknown) {
   return value
 }
 function field(value: unknown, label: string, required = true, limit = 500) {
+  // 可选字段允许完全省略，省略和空串都按空值处理。
+  if (!required && (value == null || value === '')) return ''
   check(
     typeof value === 'string' && (!required || value.trim()) && value.trim().length <= limit,
     label + '格式错误或超出长度限制',
@@ -63,17 +66,7 @@ export function registerMedical(app: FastifyInstance, db: DatabaseSync) {
   }
   // 号源、库存、归档和状态在同一写锁中检查并提交。
   // 回调必须同步执行。若传入异步函数，COMMIT 会早于异步操作完成。
-  function transaction<T>(operation: () => T) {
-    db.exec('BEGIN IMMEDIATE')
-    try {
-      const result = operation()
-      db.exec('COMMIT')
-      return result
-    } catch (error) {
-      db.exec('ROLLBACK')
-      throw error
-    }
-  }
+  const transaction = <T>(operation: () => T) => runTransaction(db, operation)
 
   /** 预约和到站登记都要读取最新档案，防止两次操作之间核验结果发生变化。 */
   function verifyVaccine(residentId: number, vaccineId: number, day: string) {

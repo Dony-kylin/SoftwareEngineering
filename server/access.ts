@@ -2,6 +2,7 @@ import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { Account, Permission, Viewer } from '../shared/access.ts'
+import { transaction as runTransaction } from './sql.ts'
 
 type Policy = Permission | 'public' | 'signedIn'
 declare module 'fastify' {
@@ -137,17 +138,7 @@ export function registerAccess(app: FastifyInstance, db: DatabaseSync) {
   })
 
   // 只在完成异步密码处理后持有写锁，并在锁内复查管理员身份和目标账号。
-  function transaction<T>(save: () => T) {
-    db.exec('BEGIN IMMEDIATE')
-    try {
-      const value = save()
-      db.exec('COMMIT')
-      return value
-    } catch (error) {
-      db.exec('ROLLBACK')
-      throw error
-    }
-  }
+  const transaction = <T>(save: () => T) => runTransaction(db, save)
   function assignment(input: Record<string, unknown>, id = 0) {
     const { role, residentId, doctorId } = input
     check(
